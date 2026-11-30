@@ -1470,7 +1470,7 @@ def test_release_workflows_use_successful_main_sha_and_promote_without_rebuildin
     assert "<script" not in publication
     assert publication.count("ref: ${{ needs.prepare.outputs.release_sha }}") == 2
     assert publication.count("actions/upload-artifact@v7") >= 3
-    assert publication.count("actions/download-artifact@v8") == 4
+    assert publication.count("actions/download-artifact@v8") == 3
     assert "python scripts/wheel_artifact.py select" in publication
     assert "--publisher-trigger automatic-main" in publication
     assert "--application-wheel-root ../dist/application-wheel" in publication
@@ -1516,7 +1516,6 @@ def test_release_workflows_use_successful_main_sha_and_promote_without_rebuildin
     assert '--wheel "${WHEELS[0]}"' in publication
     assert "python scripts/prepare_virtualization_source.py" in publication
     assert "--expected-commit \"$RELEASE_SHA\"" in publication
-    assert "if: needs.release_inputs.outputs.existing_release != 'true'" in publication
     prepare_job = publication.split("  prepare:\n", 1)[1].split("  wheelhouse:\n", 1)[0]
     assert "github.ref == 'refs/heads/main'" in prepare_job
     assert "ref: main" in prepare_job
@@ -1526,7 +1525,11 @@ def test_release_workflows_use_successful_main_sha_and_promote_without_rebuildin
     assert 'git merge-base --is-ancestor "$RELEASE_SHA" origin/main' in prepare_job
     assert 'dpkg --compare-versions "$VERSION" lt 0.9.517' in prepare_job
     assert "ELIGIBLE=false" in prepare_job
-    assert "validated_iso_sha256:" not in publication
+    assert "validated_iso_sha256:" in publication
+    assert "installation_acceptance_evidence:" in publication
+    assert 'test "$GITHUB_EVENT_NAME" = workflow_dispatch' in prepare_job
+    assert '[[ "$VALIDATED_ISO_SHA256" =~ ^[0-9a-f]{64}$ ]]' in prepare_job
+    assert 'test -n "$INSTALLATION_ACCEPTANCE_EVIDENCE"' in prepare_job
     assert "github.event.workflow_run.head_sha" not in prepare_job
     assert "CANDIDATE_ARTIFACTS=" in prepare_job
     assert "while IFS=$'\\t' read -r ARTIFACT_ID ARTIFACT_NAME; do" in prepare_job
@@ -1540,15 +1543,14 @@ def test_release_workflows_use_successful_main_sha_and_promote_without_rebuildin
     assert "if length == 1 then .[0].id else empty end" not in prepare_job
     publish_job, development_job = publication.split("  publish:\n", 1)[1].split("  development:\n", 1)
     assert 'ref: ${{ github.workflow_sha }}' in publish_job
-    stage_job, acceptance_job = publication.split("  stage:\n", 1)[1].split("  publish:\n", 1)[0].split(
-        "  acceptance:\n", 1
-    )
+    stage_job = publication.split("  stage:\n", 1)[1].split("  publish:\n", 1)[0]
     assert "group: atlaso-github-pages" not in stage_job
     wheelhouse_job = publication.split("  wheelhouse:\n", 1)[1].split(
         "  release_inputs:\n", 1
     )[0]
     assert "- release_inputs" in wheelhouse_job
-    assert "if: needs.release_inputs.outputs.existing_release != 'true'" in wheelhouse_job
+    assert "needs.prepare.outputs.approve != 'true' &&" in wheelhouse_job
+    assert "needs.release_inputs.outputs.existing_release != 'true'" in wheelhouse_job
     assert "group: atlaso-github-pages" not in release_inputs_job
     assert "environment: appliance-release" not in release_inputs_job
     assert "contents: write" not in release_inputs_job
@@ -1568,27 +1570,27 @@ def test_release_workflows_use_successful_main_sha_and_promote_without_rebuildin
     assert "actions/download-artifact@v8" in stage_job
     assert "needs.prepare.result == 'success'" in stage_job
     assert "needs.release_inputs.result == 'success'" in stage_job
-    assert (
-        "needs.release_inputs.outputs.existing_release == 'true' || "
-        "needs.wheelhouse.result == 'success'"
-    ) in stage_job
-    assert "github.ref == 'refs/heads/main'" in acceptance_job
-    assert "runs-on: ubuntu-24.04" in acceptance_job
-    assert "environment: installation-acceptance" in acceptance_job
-    assert "RELEASE_SIGNING_PRIVATE_KEY" not in acceptance_job
-    assert "verify_installation_iso.py" in acceptance_job
-    assert "python -m scripts.installation.vm_acceptance" in acceptance_job
-    attempt_receipt = "name: vm-acceptance-${{ github.run_id }}-${{ github.run_attempt }}"
-    assert attempt_receipt in acceptance_job
-    assert attempt_receipt in publish_job
-    failure_artifact = "name: vm-acceptance-failure-${{ github.run_id }}-${{ github.run_attempt }}"
-    assert failure_artifact in acceptance_job
-    assert "if: ${{ failure() && steps.vm.outcome == 'failure' }}" in acceptance_job
-    assert failure_artifact not in publish_job
-    assert "needs: [prepare, stage, acceptance]" in publish_job
-    assert "needs.acceptance.result == 'success'" in publish_job
+    assert "needs.prepare.outputs.approve == 'true' ||" in stage_job
+    assert "needs.release_inputs.outputs.existing_release == 'true' ||" in stage_job
+    assert "needs.wheelhouse.result == 'success'" in stage_job
+    assert "  acceptance:\n" not in publication
+    assert "qemu-system" not in publication
+    assert "vm-acceptance" not in publication
+    assert "needs: [prepare, stage]" in publish_job
+    assert "github.ref == 'refs/heads/main'" in publish_job
+    assert "needs.stage.result == 'success'" in publish_job
+    assert "needs.prepare.outputs.approve == 'true'" in publish_job
     assert "needs.stage.outputs.legacy == 'true'" in publish_job
-    assert '--vm-acceptance "$RUNNER_TEMP/acceptance/vm-acceptance.json"' in publish_job
+    assert "if: needs.prepare.outputs.approve != 'true'" in release_inputs_job
+    assert 'test "$APPROVE" = true && test "$STATE" = absent' in stage_job
+    assert "DISPATCH_ACTOR: ${{ github.actor }}" in publish_job
+    assert "TRIGGERING_ACTOR: ${{ github.triggering_actor }}" in publish_job
+    assert 'for ACTOR in "$DISPATCH_ACTOR" "$TRIGGERING_ACTOR"; do' in publish_job
+    assert "admin|maintain)" in publish_job
+    assert "issues: read" in publish_job
+    assert "pull-requests: read" in publish_job
+    assert "VALIDATED_ISO_SHA256: ${{ inputs.validated_iso_sha256 }}" in publish_job
+    assert "INSTALLATION_ACCEPTANCE_EVIDENCE: ${{ inputs.installation_acceptance_evidence }}" in publish_job
     assert "combined_release publish" in publish_job
     assert "Advance the signed development channel" in development_job
     assert "Resolve the immutable automatic wheel handoff" not in publish_job
