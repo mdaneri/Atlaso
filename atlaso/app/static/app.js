@@ -9929,8 +9929,10 @@ function initializeRoutesWanRoutesTable() {
   const policyValues = wanPolicyValues(policyOptions);
   const savedRows = JSON.parse(tableElement.dataset.routes || "[]");
   const routingTable = document.getElementById("routes-wan-routing-table");
-  const routingTargets = JSON.parse(routingTable?.dataset.targetOptions || tableElement.dataset.targetOptions || "[]");
-  const routingRules = JSON.parse(routingTable?.dataset.rules || "[]");
+  const gatewayTarget = (route) => routesWanGatewayShortcutTarget(
+    route,
+    JSON.parse(routingTable?.dataset.targetOptions || tableElement.dataset.targetOptions || "[]"),
+  );
   const rows = canWrite ? [...savedRows, { id: "__new__", is_new: true }] : savedRows;
   const editRow = (row, launcher = null) => {
     const data = row?.getData?.() || row;
@@ -9955,9 +9957,9 @@ function initializeRoutesWanRoutesTable() {
         {
           label: "Allow clients through this gateway",
           action: (_event, row) => {
-            const route = row.getData();
-            const target = routesWanGatewayShortcutTarget(route, routingTargets);
+            const target = gatewayTarget(row.getData());
             if (!target) return;
+            const routingRules = JSON.parse(routingTable?.dataset.rules || "[]");
             const existing = routesWanExistingGatewayPermission(target.name, routingRules);
             if (existing) {
               openRoutesWanWizard("routing", existing, row.getElement());
@@ -9965,8 +9967,7 @@ function initializeRoutesWanRoutesTable() {
             }
             openRoutesWanWizard("routing", routesWanGatewayPermissionPrefill(target), row.getElement());
           },
-          disabled: (component) => component.getData().is_new
-            || !routesWanGatewayShortcutTarget(component.getData(), routingTargets),
+          disabled: (component) => !gatewayTarget(component.getData()),
         },
         {
           label: "Delete static route",

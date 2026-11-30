@@ -49,10 +49,11 @@ function createHarness(extra = {}) {
     functionSource("routesWanExistingGatewayPermission"),
     functionSource("routesWanGatewayPermissionPrefill"),
     functionSource("routesWanWizardSaveLocation"),
+    functionSource("initializeRoutesWanRoutesTable"),
     "globalThis.helpers = { routesWanGatewayShortcutTarget, routesWanExistingGatewayPermission, routesWanGatewayPermissionPrefill };",
     `globalThis.submit = ({${submit}}).onSubmit;`,
   ].join("\n"), context);
-  return { helpers: context.helpers, submit: context.submit, calls };
+  return { helpers: context.helpers, initializeRoutes: context.initializeRoutesWanRoutesTable, submit: context.submit, calls };
 }
 
 const route = {
@@ -105,6 +106,50 @@ test("IPv4 and dual-family existing rules, including disabled denies, are reused
   assert.equal(helpers.routesWanExistingGatewayPermission("eth0", [allow, deny]), deny);
   assert.equal(helpers.routesWanExistingGatewayPermission("eth0", [{ ...deny, ip_family: 6 }]), null);
   assert.equal(helpers.routesWanExistingGatewayPermission("eth0", [{ ...deny, destination_interface: "eth1" }]), null);
+});
+
+test("the route row action reads the current permission and target projection after inline edits", () => {
+  class Element {
+    constructor(dataset) {
+      this.dataset = dataset;
+    }
+  }
+  const originalRule = { id: 9, source_interface: "eth0", destination_interface: "eth0", ip_family: 4, enabled: true };
+  const routeTable = new Element({ canWrite: "true", routes: JSON.stringify([route]), targetOptions: JSON.stringify(targets) });
+  const routingTable = new Element({ targetOptions: JSON.stringify(targets), rules: JSON.stringify([originalRule]) });
+  const tables = { "routes-wan-routes-table": routeTable, "routes-wan-routing-table": routingTable };
+  const launches = [];
+  let gatewayAction;
+  const { initializeRoutes } = createHarness({
+    HTMLElement: Element,
+    Tabulator: class {},
+    document: { getElementById: (id) => tables[id] },
+    wanPolicyValues: () => ({}),
+    openRoutesWanWizard: (...args) => launches.push(args),
+    window: {
+      AtlasoUiPatterns: {
+        createGrid({ options }) {
+          gatewayAction = options.rowContextMenu.find((item) => item.label === "Allow clients through this gateway");
+          return {};
+        },
+      },
+    },
+  });
+  initializeRoutes();
+  const row = { getData: () => route, getElement: () => routeTable };
+  assert.equal(gatewayAction.disabled(row), false);
+
+  routingTable.dataset.rules = JSON.stringify([{ ...originalRule, enabled: false }]);
+  gatewayAction.action(null, row);
+  const [[kind, openedRule, launcher]] = launches;
+  assert.equal(kind, "routing");
+  assert.equal(launcher, routeTable);
+  assert.deepEqual({ ...openedRule }, { ...originalRule, enabled: false });
+
+  routingTable.dataset.targetOptions = "[]";
+  assert.equal(gatewayAction.disabled(row), true);
+  gatewayAction.action(null, row);
+  assert.equal(launches.length, 1);
 });
 
 test("only successful shortcut saves reload into global Apply; ordinary and failed saves retain their flows", async () => {
