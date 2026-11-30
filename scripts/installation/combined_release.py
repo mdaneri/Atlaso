@@ -28,15 +28,6 @@ INDEX = "installation-artifact-index.json"
 TRUST_KEY = (
     Path(__file__).resolve().parents[2] / f"image/common/update-trust/{KEY_ID}.pem"
 )
-VM_CHECKS = [
-    "disconnected_uefi_install",
-    "selected_64g_target",
-    "media_free_boot",
-    "atlaso_services_active",
-    "installed_application_version",
-    "installed_application_commit",
-    "unselected_4g_disk_unchanged",
-]
 
 
 def version_key(tag: str) -> tuple[int, ...]:
@@ -364,13 +355,13 @@ def stage(repo: str, tag: str, commit: str, directory: Path, scratch: Path) -> s
 
 
 def verify_acceptance(repo: str, evidence: str, iso: str, *, physical: bool = False) -> None:
-    """Require a same-repository acceptance record that names the approved digest.
+    """Require a maintainer comment that records acceptance of the exact ISO.
 
     Args:
         repo: GitHub repository in owner/name form.
-        evidence: GitHub issue, pull request, or comment URL recording media acceptance.
+        evidence: GitHub issue or pull request comment URL recording media acceptance.
         iso: Verified SHA-256 of the complete installer ISO.
-        physical: Require a physical acceptance comment from a current maintainer.
+        physical: Select representative physical acceptance for stable promotion.
     """
     match = re.fullmatch(
         rf"https://github\.com/{re.escape(repo)}/(issues|pull)/([1-9][0-9]*)(?:#issuecomment-([1-9][0-9]*))?",
@@ -380,55 +371,35 @@ def verify_acceptance(repo: str, evidence: str, iso: str, *, physical: bool = Fa
         raise ValueError(
             "approval must reference acceptance evidence on a repository issue or pull request"
         )
-    section, number, comment = match.groups()
-    resource = f"repos/{repo}/issues/{number}"
-    if comment:
-        record = json.loads(
-            run(["gh", "api", f"repos/{repo}/issues/comments/{comment}"]).stdout
+    _, number, comment = match.groups()
+    acceptance_kind = "physical" if physical else "disconnected UEFI"
+    marker = (
+        "Representative physical acceptance: PASS"
+        if physical
+        else "Disconnected UEFI installation acceptance: PASS"
+    )
+    if not comment:
+        raise ValueError(f"publication requires an explicit {acceptance_kind} acceptance comment")
+    record = json.loads(
+        run(["gh", "api", f"repos/{repo}/issues/comments/{comment}"]).stdout
+    )
+    if record["issue_url"] != f"https://api.github.com/repos/{repo}/issues/{number}":
+        raise ValueError(
+            "acceptance comment does not belong to the referenced issue or pull request"
         )
-        if record["issue_url"] != f"https://api.github.com/{resource}":
-            raise ValueError(
-                "acceptance comment does not belong to the referenced issue or pull request"
-            )
-    else:
-        endpoint = f"repos/{repo}/pulls/{number}" if section == "pull" else resource
-        record = json.loads(run(["gh", "api", endpoint]).stdout)
     body = record.get("body") or ""
     if not re.search(rf"(?<![0-9a-fA-F]){iso}(?![0-9a-fA-F])", body):
         raise ValueError("acceptance evidence does not identify the approved SHA-256")
-    if physical:
-        if not comment or not re.search(r"^Representative physical acceptance: PASS\s*$", body, re.M):
-            raise ValueError("stable promotion requires an explicit physical acceptance comment")
-        login = record["user"]["login"]
-        if not re.fullmatch(r"[A-Za-z0-9-]+", login):
-            raise ValueError("physical acceptance author is not a GitHub user")
-        permission = json.loads(
-            run(["gh", "api", f"repos/{repo}/collaborators/{login}/permission"]).stdout
-        )
-        if permission["role_name"] not in {"admin", "maintain"}:
-            raise ValueError("physical acceptance requires a current Atlaso maintainer")
-
-
-def verify_vm_receipt(receipt: Path, tag: str, commit: str, iso: str) -> None:
-    """Match the successful test job's exact installer identity and checkpoints.
-
-    Args:
-        receipt: JSON evidence from the successful VM acceptance job.
-        tag: Verified release tag, including the leading v.
-        commit: Full SHA of the release source commit.
-        iso: SHA-256 of the reconstructed installer ISO.
-    """
-    if receipt.stat().st_size > 8192:
-        raise ValueError("VM acceptance receipt exceeds its size bound")
-    record = json.loads(receipt.read_bytes())
-    if record != {
-        "schema": 1,
-        "version": tag[1:],
-        "commit": commit,
-        "iso_sha256": iso,
-        "checks": VM_CHECKS,
-    }:
-        raise ValueError("VM acceptance receipt differs from the verified release")
+    if not re.search(rf"^{re.escape(marker)}\s*$", body, re.M):
+        raise ValueError(f"publication requires an explicit {acceptance_kind} acceptance comment")
+    login = record["user"]["login"]
+    if not re.fullmatch(r"[A-Za-z0-9-]+", login):
+        raise ValueError("acceptance author is not a GitHub user")
+    permission = json.loads(
+        run(["gh", "api", f"repos/{repo}/collaborators/{login}/permission"]).stdout
+    )
+    if permission["role_name"] not in {"admin", "maintain"}:
+        raise ValueError("acceptance requires a current Atlaso maintainer")
 
 
 def publish(
@@ -438,9 +409,8 @@ def publish(
     release: dict,
     records: dict,
     iso: str | None,
-    acceptance: Path | None,
-    run_id: str,
-    run_attempt: str,
+    approved: str,
+    evidence: str,
 ) -> None:
     """Publish an approved draft once and verify that GitHub serves the same assets.
 
@@ -451,22 +421,16 @@ def publish(
         release: GitHub's metadata for the selected release.
         records: Expected GitHub asset IDs, sizes, and digests by filename.
         iso: Verified SHA-256 of the complete installer ISO.
-        acceptance: Receipt downloaded from the successful acceptance job in this run.
-        run_id: GitHub Actions workflow run that executed the VM acceptance.
-        run_attempt: Exact attempt that uploaded the receipt.
+        approved: Full ISO SHA-256 supplied in the maintainer dispatch.
+        evidence: Same-repository comment URL with the exact ISO acceptance.
     """
     if iso is not None:
         if (tag, commit) == EXISTING_INSTALLER and iso != EXISTING_INSTALLER_SHA256:
             raise ValueError("v0.9.516 must retain the original signed ISO SHA-256")
-        if (
-            acceptance is None
-            or not SHA256.fullmatch(iso)
-            or not re.fullmatch(r"[1-9][0-9]*", run_id)
-            or not re.fullmatch(r"[1-9][0-9]*", run_attempt)
-        ):
-            raise ValueError("publication requires exact ISO VM acceptance")
-        verify_vm_receipt(acceptance, tag, commit, iso)
-    elif release["draft"] or release["prerelease"]:
+        if not SHA256.fullmatch(approved) or iso != approved:
+            raise ValueError("approval must match the verified ISO SHA-256")
+        verify_acceptance(repo, evidence, iso)
+    elif approved or evidence or release["draft"] or release["prerelease"]:
         raise ValueError("only an existing stable software-only release may be recovered")
 
     require_tag(tag, commit)
@@ -482,10 +446,9 @@ def publish(
     if current["draft"]:
         if version_key(tag) < FIRST_PRERELEASE_VERSION and (tag, commit) != EXISTING_INSTALLER:
             raise ValueError("this historical installer cannot be newly published")
-        evidence = f"https://github.com/{repo}/actions/runs/{run_id}/attempts/{run_attempt}"
         body = (current["body"] or "") + (
             f"\n\nValidated installer SHA-256: `{iso}`\n\n"
-            f"Automated VM acceptance: {evidence}\n"
+            f"Installation acceptance evidence: {evidence}\n"
         )
         request = json.dumps(
             {"draft": False, "prerelease": True, "make_latest": "false", "body": body}
@@ -554,14 +517,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "operation",
-        choices=("state", "stage", "verify", "iso-assets", "publish", "physical", "channel"),
+        choices=("state", "stage", "verify", "publish", "physical", "channel"),
     )
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--scratch", type=Path)
     parser.add_argument("--wheel", type=Path)
-    parser.add_argument("--vm-acceptance", type=Path)
     parser.add_argument("--release-fingerprint", type=Path)
     args = parser.parse_args()
     version = version_key(args.tag)
@@ -573,21 +535,6 @@ def main() -> None:
         print(channel_decision(args.assets, args.tag, args.commit))
         return
     repo = os.environ["GITHUB_REPOSITORY"]
-    if args.operation == "iso-assets":
-        release = get_release(repo, args.tag)
-        if release is None:
-            raise ValueError("ISO acceptance requires an existing release")
-        require_tag(args.tag, args.commit)
-        records = asset_records(release, args.tag)
-        required = {INDEX, INDEX + ".sig", "verify-installation.pyz"}
-        installer = records.keys() - software_names(args.tag)
-        if not required < installer:
-            raise ValueError("ISO acceptance requires a complete staged installer")
-        print(json.dumps([
-            {"id": records[name][0], "name": name, "size": records[name][1]}
-            for name in sorted(installer)
-        ], separators=(",", ":")))
-        return
     if args.operation == "state":
         release = get_release(repo, args.tag)
         if release is None and version < FIRST_PRERELEASE_VERSION:
@@ -623,9 +570,8 @@ def main() -> None:
                 release,
                 records,
                 iso,
-                args.vm_acceptance,
-                os.getenv("GITHUB_RUN_ID", ""),
-                os.getenv("GITHUB_RUN_ATTEMPT", ""),
+                os.getenv("VALIDATED_ISO_SHA256", ""),
+                os.getenv("INSTALLATION_ACCEPTANCE_EVIDENCE", ""),
             )
         if args.operation == "physical" and iso is not None:
             verify_acceptance(repo, os.getenv("INSTALLATION_ACCEPTANCE_EVIDENCE", ""), iso, physical=True)
