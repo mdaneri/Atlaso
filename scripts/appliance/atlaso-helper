@@ -24276,25 +24276,32 @@ def _unsynchronized_update_sources(
     )
 
 
-def _parse_tdnf_update_rows(stdout: str) -> list[dict[str, str]]:
-    """Parse the stable package rows emitted by ``tdnf check-update``.
+def _parse_tdnf_update_rows(stdout: str) -> list[dict[str, str]] | None:
+    """Decode the package list from ``tdnf --json check-update``.
 
     Args:
-        stdout: Standard output emitted by ``tdnf check-update``.
+        stdout: Standard output emitted by TDNF.
+
+    Returns:
+        The update candidates, or None for a malformed or truncated response.
     """
+    try:
+        packages = json.loads(stdout)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(packages, list):
+        return None
+
     rows: list[dict[str, str]] = []
-    arch_suffix = re.compile(r"\.(?:x86_64|noarch|aarch64|i[3-6]86|src)$")
-    for raw_line in stdout.splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith(("Refreshing", "Metadata", "Obsoleting", "Installing", "Name ")):
-            continue
-        fields = line.split()
-        if len(fields) < 3 or not any(character.isdigit() for character in fields[1]):
-            continue
-        package = arch_suffix.sub("", fields[0])
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", package):
-            continue
-        rows.append({"name": package, "target": fields[1], "repository": fields[2]})
+    for package in packages:
+        if not isinstance(package, dict):
+            return None
+        name, version, repository = (package.get(key) for key in ("Name", "Evr", "Repo"))
+        if not all(isinstance(field, str) and field.strip() for field in (name, version, repository)):
+            return None
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9+_.-]*", name):
+            return None
+        rows.append({"name": name, "target": version, "repository": repository})
     return rows
 
 
@@ -25391,11 +25398,13 @@ def _check_appliance_update(payload: dict, credentials: dict[str, dict[str, str]
             check_command = _photon_command_payload(
                 payload,
                 credentials,
-                [tdnf, "check-update"],
+                [tdnf, "--json", "check-update"],
                 success_codes={0, 100},
                 stdout_limit=100000,
             )
-            full_check_stdout = str(check_command.get("stdout") or "")
+            check_stdout = str(check_command.get("stdout") or "")
+            candidates = _parse_tdnf_update_rows(check_stdout)
+            check_command["stdout"] = check_stdout[-4000:]
             commands.append(check_command)
             compatibility = _photon_python_compatibility(payload, credentials)
             commands.append(compatibility)
@@ -25403,7 +25412,11 @@ def _check_appliance_update(payload: dict, credentials: dict[str, dict[str, str]
                 checks["photon_os"] = _failed_update_check(
                     "Review the Photon check output, correct repository or Python compatibility errors, and check again."
                 )
-            elif check_command["returncode"] == 0:
+            elif check_command["returncode"] == 0 and candidates is None:
+                checks["photon_os"] = _failed_update_check(
+                    "TDNF returned unreadable package update details. Review the Photon check output and check again."
+                )
+            elif check_command["returncode"] == 0 and not candidates:
                 checks["photon_os"] = {
                     "state": "up_to_date",
                     "current": "Installed Photon OS packages",
@@ -25415,7 +25428,7 @@ def _check_appliance_update(payload: dict, credentials: dict[str, dict[str, str]
                     "remediation": "",
                 }
             else:
-                candidates = _parse_tdnf_update_rows(full_check_stdout)
+                candidates = candidates or []
                 stored_candidates = candidates[:100]
                 installed_versions: dict[str, str] = {}
                 if stored_candidates:
@@ -25459,7 +25472,6 @@ def _check_appliance_update(payload: dict, credentials: dict[str, dict[str, str]
                     ),
                     "remediation": "",
                 }
-                check_command["stdout"] = full_check_stdout[-4000:]
     if "powershell_modules" in selected:
         pwsh = _command_path("pwsh") or "pwsh"
         default_repository = str(sources.get("powershell_repository_name") or "").strip()

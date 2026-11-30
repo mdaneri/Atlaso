@@ -5392,15 +5392,17 @@ def test_helper_promotes_source_sync_failure_to_stderr(monkeypatch, tmp_path, ca
     assert message in captured.err
 
 
-def test_helper_photon_check_parses_and_truncates_candidate_rows(monkeypatch):
-    """Use the tdnf return-code contract and retain bounded package details.
+@pytest.mark.parametrize("returncode", [0, 100])
+def test_helper_photon_check_parses_and_truncates_candidate_rows(monkeypatch, returncode):
+    """Report pending TDNF updates in both exit-code modes and bound package details.
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+        returncode: TDNF exit code with packages available.
     """
     helper = load_helper_module()
     rows = [
-        f"package-{index}.x86_64 2.{index}-1 photon-updates"
+        {"Name": f"package-{index}", "Arch": "x86_64", "Evr": f"2.{index}-1", "Repo": "photon-updates"}
         for index in range(105)
     ]
 
@@ -5427,12 +5429,12 @@ def test_helper_photon_check_parses_and_truncates_candidate_rows(monkeypatch):
             update_diagnostic_stage: Fixed updater stage supplied to the runner.
             stdout_limit: Maximum retained standard output.
         """
-        if command[1:] == ["check-update"]:
+        if command[1:] == ["--json", "check-update"]:
             return {
                 "command": command,
-                "returncode": 100,
-                "success": True,
-                "stdout": "\n".join(rows),
+                "returncode": returncode,
+                "success": returncode in success_codes,
+                "stdout": json.dumps(rows),
                 "stderr": "",
             }
         if command[0].endswith("rpm"):
@@ -5469,8 +5471,49 @@ def test_helper_photon_check_parses_and_truncates_candidate_rows(monkeypatch):
         "summary": "package-0 from photon-updates",
     }
     assert check["details_incomplete"] is True
-    assert result["commands"][1]["returncode"] == 100
+    assert result["commands"][1]["returncode"] == returncode
     assert len(result["commands"][1]["stdout"]) <= 4000
+
+
+@pytest.mark.parametrize(
+    ("returncode", "stdout", "expected_state"),
+    [
+        (0, "[]", "up_to_date"),
+        (0, '[{"Name":"package","Evr":"2.0-1","Repo":"photon-updates"}', "failed"),
+        (0, '[{"Name":"package"}]', "failed"),
+        (100, "", "available"),
+        (1, '[{"Name":"package","Evr":"2.0-1","Repo":"photon-updates"}]', "failed"),
+    ],
+)
+def test_helper_photon_check_distinguishes_empty_candidates_and_failures(
+    monkeypatch, returncode, stdout, expected_state
+):
+    """Only a valid empty list and a zero exit code confirm no updates.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+        returncode: TDNF process exit code.
+        stdout: Captured TDNF standard output.
+        expected_state: Expected Photon OS check state.
+    """
+    helper = load_helper_module()
+
+    def fake_photon_command(_payload, _credentials, command, *, success_codes, **_kwargs):
+        """Return successful metadata refresh and the candidate evidence under test."""
+        if command[1:] == ["makecache"]:
+            return {"returncode": 0, "success": True, "stdout": ""}
+        assert command[1:] == ["--json", "check-update"]
+        return {"returncode": returncode, "success": returncode in success_codes, "stdout": stdout}
+
+    monkeypatch.setattr(helper, "_photon_command_payload", fake_photon_command)
+    monkeypatch.setattr(helper, "_photon_python_compatibility", lambda *_args: {"success": True})
+    result = helper._check_appliance_update({"selected_streams": ["photon_os"]})
+
+    check = result["checks"]["photon_os"]
+    assert check["state"] == expected_state
+    assert check["change_count"] == 0
+    assert check["changes"] == []
+    assert check["details_incomplete"] == (expected_state == "available")
 
 
 def test_helper_powershell_check_reports_truthful_version_actions(monkeypatch, tmp_path):
