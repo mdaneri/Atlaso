@@ -23233,7 +23233,7 @@ def _command_payload(
     *,
     success_codes: set[int] | None = None,
     env: dict[str, str] | None = None,
-    stdout_limit: int = 4000,
+    stdout_limit: int | None = 4000,
     update_diagnostic_stage: str | None = None,
     timeout: float | None = None,
 ) -> dict:
@@ -23243,7 +23243,8 @@ def _command_payload(
         command: Command and arguments to execute.
         success_codes: Success codes consumed by command payload.
         env: Environment variables supplied to the child process.
-        stdout_limit: Maximum trailing standard-output characters to retain.
+        stdout_limit: Maximum trailing standard-output characters to retain, or None for callers
+            that process the full output and bound the retained evidence themselves.
         update_diagnostic_stage: Fixed stage for the updater diagnostic projection.
         timeout: Optional maximum time allowed for the child command.
     """
@@ -23268,7 +23269,7 @@ def _command_payload(
             "http_status": http_status,
             "elapsed_ms": elapsed_ms,
         }
-    stdout = raw_stdout[-stdout_limit:]
+    stdout = raw_stdout if stdout_limit is None else raw_stdout[-stdout_limit:]
     stderr = raw_stderr[-4000:]
     if env:
         sensitive_values = [str(env.get("LF_REPO_USER") or ""), str(env.get("LF_REPO_SECRET") or "")]
@@ -25400,7 +25401,7 @@ def _check_appliance_update(payload: dict, credentials: dict[str, dict[str, str]
                 credentials,
                 [tdnf, "--json", "check-update"],
                 success_codes={0, 100},
-                stdout_limit=100000,
+                stdout_limit=None,
             )
             check_stdout = str(check_command.get("stdout") or "")
             candidates = _parse_tdnf_update_rows(check_stdout)

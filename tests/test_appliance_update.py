@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import stat
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -5403,8 +5404,10 @@ def test_helper_photon_check_parses_and_truncates_candidate_rows(monkeypatch, re
     helper = load_helper_module()
     rows = [
         {"Name": f"package-{index}", "Arch": "x86_64", "Evr": f"2.{index}-1", "Repo": "photon-updates"}
-        for index in range(105)
+        for index in range(1200)
     ]
+    stdout = json.dumps(rows)
+    assert len(stdout) > 100_000
 
     monkeypatch.setattr(helper, "_command_path", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(
@@ -5419,49 +5422,31 @@ def test_helper_photon_check_parses_and_truncates_candidate_rows(monkeypatch, re
         },
     )
 
-    def fake_command(command, *, success_codes=None, env=None, stdout_limit=4000, update_diagnostic_stage=None):
+    def fake_run(command, *, timeout=None, env=None):
         """Return stable tdnf and rpm evidence for the check.
 
         Args:
             command: Command and arguments to execute.
-            success_codes: Success codes supplied to the test scenario.
+            timeout: Maximum subprocess duration.
             env: Environment variables supplied to the child process.
-            update_diagnostic_stage: Fixed updater stage supplied to the runner.
-            stdout_limit: Maximum retained standard output.
         """
         if command[1:] == ["--json", "check-update"]:
-            return {
-                "command": command,
-                "returncode": returncode,
-                "success": returncode in success_codes,
-                "stdout": json.dumps(rows),
-                "stderr": "",
-            }
+            return subprocess.CompletedProcess(command, returncode, stdout, "")
         if command[0].endswith("rpm"):
             names = command[4:]
-            return {
-                "command": command,
-                "returncode": 0,
-                "success": True,
-                "stdout": "\n".join(f"{name}\t0:1.0-1" for name in names),
-                "stderr": "",
-            }
-        return {
-            "command": command,
-            "returncode": 0,
-            "success": True,
-            "stdout": "",
-            "stderr": "",
-        }
+            rpm_stdout = "\n".join(f"{name}\t0:1.0-1" for name in names)
+            return subprocess.CompletedProcess(command, 0, rpm_stdout, "")
+        assert command[1:] == ["makecache"]
+        return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(helper, "_command_payload", fake_command)
+    monkeypatch.setattr(helper, "_run", fake_run)
     result = helper._check_appliance_update(
         {"selected_streams": ["photon_os"], "source_definitions": []}
     )
 
     check = result["checks"]["photon_os"]
     assert check["state"] == "available"
-    assert check["change_count"] == 105
+    assert check["change_count"] == len(rows)
     assert len(check["changes"]) == 100
     assert check["changes"][0] == {
         "name": "package-0",
