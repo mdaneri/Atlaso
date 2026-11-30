@@ -72,8 +72,8 @@ provisioning inputs, PowerCLI modules, trust material, notices, firmware, and th
 Dependency closure is resolved during authorized ISO preparation. Installation uses only the embedded repository.
 Shared provisioning explicitly installs `iproute2`, `iputils`, and `traceroute` for the console and network
 diagnostics, as required by the final package-state verifier. The complete captured RPM closure includes their
-dependencies. Starting with `v0.9.523`, the hosted media-free boot check runs Ping and Traceroute against IPv4 and
-IPv6 loopback and resolves `localhost` as the Atlaso service account.
+dependencies. Starting with `v0.9.523`, media-free boot acceptance includes Ping and Traceroute against IPv4 and
+IPv6 loopback and a `localhost` lookup as the Atlaso service account.
 The base package selection also requires Photon's signed `iana-etc` package, which supplies `/etc/services`
 and `/etc/protocols`. NTPsec's local verification uses these databases to resolve standard service and protocol
 names. A capture missing this package fails admission; regenerate it through the canonical native capture workflow.
@@ -189,37 +189,22 @@ Review advisories independently of staging. If an advisory or signing-trust chan
 protected capture pins until a replacement is approved. Review pending drafts built from a withdrawn snapshot before
 retrying release publication. The signed installation artifact index records the snapshot digest.
 
-GitHub Actions downloads the signed draft's ISO parts, verifies the signed index and reconstructs the exact installer.
-The QEMU/OVMF job checks disconnected UEFI installation to a 64 GiB disk, preservation of a second 4 GiB disk, boot
-without installation media, active Atlaso services and matching application version and source commit. The runner reads
-the installed identity through the authenticated native console. Before querying systemd for the first service, it reads
-and discards startup bytes already present on COM2 and logs their count. From that point on, it validates each serial
-reply against the token for the current request. Each service has 150 seconds to report an active state. The disk-only
-boot uses isolated virtual DHCP with no forwarded ports. Its success receipt binds all checkpoints to the ISO SHA-256
-and the workflow attempt that ran them. After fixture admission, a failed test retains a separate
-`vm-acceptance-failure-<run-id>-<attempt>` artifact for 14 days. It records the failed checkpoint, the last classified
-boot screen, and observed service states. When an authenticated service check times out, it also attempts to collect
-selected startup unit states, the failing unit's systemd result and main process status, and allowlisted warning
-categories from its recent boot journal. Credentials, console frames, raw OCR, and raw journal messages stay out of
-the artifact. A failed or incomplete run leaves the draft hidden. A passing run publishes the same draft as a
-prerelease and verifies the public assets before advancing `development`. To retry, dispatch
-**Publish appliance release** from `main` with the full `release_sha`.
+The combined draft stays hidden until a maintainer approves the exact ISO after testing it outside GitHub Actions.
 
-For `v0.9.523` and later, the hosted fixture also runs IPv4 and IPv6 loopback ping and traceroute and a
-`localhost` lookup through the installed Atlaso implementation as its service account. After native console
-login, the fixture checks that the guest can write to a dedicated virtual serial port. It reads the five
-probe results directly from QEMU's in-memory buffer and allows three minutes for completion. The release
-requires a successful result for every probe. A failed probe, missing result, or guest execution error
-leaves the release in draft.
-
-If OCR misses a field on **Storage layout**, the hosted test restores the highlighted text and reads the same frame
-again. It uses the native **Back** action to leave **Custom**, verifies the original **Auto** root assignment, and
-checks all three mount paths before continuing to destructive review.
-
-Before the first hosted test, configure the protected `installation-acceptance` GitHub environment for `main`.
-Set `OP_ENVIRONMENT_ID` to the dedicated `Atlaso Installer CI` 1Password Environment and save its read-only service
-account token as `OP_SERVICE_ACCOUNT_TOKEN`. Scope the service account to that Environment and leave vault access
-empty. Follow the [credential policy](../contribute/credential-policy.md) for the VM credentials.
+1. Download the draft's installation assets. Follow [Verify a release](#verify-a-release) to authenticate the
+   index and reconstruct the ISO. Match its SHA-256 to the staging summary.
+2. On authorized infrastructure, use the [receipt-bound VMware test path](#development-only-vmware-test-image)
+   or an equivalent disconnected UEFI fixture. Install to a 64 GiB target, verify that a separate 4 GiB disk
+   is unchanged, and boot without the installation media. Check that `atlaso.service` and `atlaso-worker.service`
+   are active and the installed Atlaso version and source commit match the draft. For `v0.9.523` and later, verify
+   IPv4 and IPv6 loopback ping and traceroute and `localhost` resolution as the Atlaso service account.
+3. A repository maintainer posts the results and full ISO SHA-256 in an Atlaso issue or pull request comment. Include
+   a line reading `Disconnected UEFI installation acceptance: PASS`.
+4. Dispatch **Publish appliance release** from `main`. Set `release_sha` to the full source commit,
+   `validated_iso_sha256` to the tested digest, and `installation_acceptance_evidence` to the comment URL.
+   The job verifies the maintainer roles, comment, digest and complete signed assets, publishes the same draft as a
+   prerelease, and verifies the public assets before advancing `development`. Leave both approval fields blank to
+   stage or verify a draft.
 
 Only versions `1.0.0` and later can advance `stable`. Record disconnected UEFI installation, boot without media,
 Appliance Update and rollback persistence, unselected-disk preservation and representative physical hardware results
