@@ -9152,6 +9152,52 @@ function routesWanDefaultFamily(value) {
   return candidate.endsWith("/0") ? routesWanAddressFamily(candidate) : "";
 }
 
+function routesWanGatewayShortcutTarget(route, targets) {
+  if (!route || route.enabled !== true || route.destination_cidr !== "0.0.0.0/0"
+    || routesWanAddressFamily(route.gateway) !== "4") return null;
+  const target = targets.find((item) => item.name === route.interface_name);
+  if (!target || !["access", "route"].includes(target.role)) return null;
+  const sourceCidr = routesWanIpv4Network(target.ip_cidr);
+  if (!sourceCidr || !ipv4GatewayIsOnLink(route.gateway, target.ip_cidr)) return null;
+  return { ...target, source_cidr: sourceCidr };
+}
+
+function routesWanIpv4Network(cidr) {
+  const value = String(cidr || "").trim();
+  if (!value || !isValidCidr(value, "ipv4")) return "";
+  const [address, prefixText] = value.split("/");
+  const hostBits = 32n - BigInt(prefixText);
+  const network = (ipv4AddressToInteger(address) >> hostBits) << hostBits;
+  return `${integerToIpv4Address(network)}/${Number(prefixText)}`;
+}
+
+function routesWanExistingGatewayPermission(interfaceName, rules) {
+  const applicable = rules.filter((rule) => rule.source_interface === interfaceName
+    && rule.destination_interface === interfaceName
+    && [0, 4, "0", "4"].includes(rule.ip_family));
+  return applicable.find((rule) => rule.policy === "deny") || applicable[0] || null;
+}
+
+function routesWanGatewayPermissionPrefill(target) {
+  return {
+    name: `IPv4 gateway via ${target.name}`,
+    description: `Allow IPv4 clients from ${target.source_cidr} to reach routed destinations through ${target.name}.`,
+    source_interface: target.name,
+    destination_interface: target.name,
+    policy: "allow",
+    ip_family: 4,
+    priority: 100,
+    enabled: true,
+    gateway_shortcut: true,
+  };
+}
+
+function routesWanWizardSaveLocation(kind, tab, gatewayShortcut) {
+  if (kind === "routing" && gatewayShortcut) return `${managementUiPath("/dashboard")}#appliance-apply-review`;
+  const path = kind === "nat" ? "/traffic-publishing" : "/routes-wan";
+  return `${managementUiPath(path)}#${tab}`;
+}
+
 function routesWanDestinationLabel(value) {
   const family = routesWanDefaultFamily(value);
   return family ? `Default route (IPv${family})` : String(value || "");
@@ -9882,6 +9928,9 @@ function initializeRoutesWanRoutesTable() {
   const policyOptions = JSON.parse(tableElement.dataset.policyOptions || "[]");
   const policyValues = wanPolicyValues(policyOptions);
   const savedRows = JSON.parse(tableElement.dataset.routes || "[]");
+  const routingTable = document.getElementById("routes-wan-routing-table");
+  const routingTargets = JSON.parse(routingTable?.dataset.targetOptions || tableElement.dataset.targetOptions || "[]");
+  const routingRules = JSON.parse(routingTable?.dataset.rules || "[]");
   const rows = canWrite ? [...savedRows, { id: "__new__", is_new: true }] : savedRows;
   const editRow = (row, launcher = null) => {
     const data = row?.getData?.() || row;
@@ -9902,6 +9951,22 @@ function initializeRoutesWanRoutesTable() {
           label: "Edit static route",
           action: (_event, row) => editRow(row),
           disabled: (component) => component.getData().is_new,
+        },
+        {
+          label: "Allow clients through this gateway",
+          action: (_event, row) => {
+            const route = row.getData();
+            const target = routesWanGatewayShortcutTarget(route, routingTargets);
+            if (!target) return;
+            const existing = routesWanExistingGatewayPermission(target.name, routingRules);
+            if (existing) {
+              openRoutesWanWizard("routing", existing, row.getElement());
+              return;
+            }
+            openRoutesWanWizard("routing", routesWanGatewayPermissionPrefill(target), row.getElement());
+          },
+          disabled: (component) => component.getData().is_new
+            || !routesWanGatewayShortcutTarget(component.getData(), routingTargets),
         },
         {
           label: "Delete static route",
@@ -10284,11 +10349,17 @@ function initializeRoutesWanWizards() {
         const sourceLabel = source?.selectedOptions?.[0]?.textContent?.trim() || source?.value;
         const destinationLabel = destination?.selectedOptions?.[0]?.textContent?.trim() || destination?.value;
         const sameInterfaceGateway = source?.value && source.value === destination?.value;
-        setRoutesWanReview(form, "routing-path", sameInterfaceGateway
-          ? `Same-interface gateway · ${sourceLabel} source prefix → any routed destination via ${destinationLabel}`
-          : `${sourceLabel} → ${destinationLabel}`);
         const policy = routesWanField(form, "policy");
         const family = routesWanField(form, "ip_family");
+        let sourceScope = `${sourceLabel} source prefix`;
+        if (sameInterfaceGateway && family?.value === "4") {
+          const targetOptions = JSON.parse(document.getElementById("routes-wan-routing-table")?.dataset.targetOptions || "[]");
+          const sourceTarget = targetOptions.find((target) => target.name === source.value);
+          sourceScope = routesWanIpv4Network(sourceTarget?.ip_cidr) || sourceScope;
+        }
+        setRoutesWanReview(form, "routing-path", sameInterfaceGateway
+          ? `Same-interface gateway · ${sourceScope} → any routed destination via ${destinationLabel}`
+          : `${sourceLabel} → ${destinationLabel}`);
         setRoutesWanReview(form, "routing-policy", `${policy?.selectedOptions?.[0]?.textContent?.trim() || "Allow"} · ${family?.selectedOptions?.[0]?.textContent?.trim() || "IPv4 and IPv6"}`);
         setRoutesWanReview(form, "routing-priority", routesWanField(form, "priority")?.value);
         setRoutesWanReview(form, "routing-state", routesWanField(form, "enabled")?.checked ? "Enabled" : "Disabled");
@@ -10362,6 +10433,7 @@ function initializeRoutesWanWizards() {
       return true;
     };
     let wizard;
+    let wizardGatewayShortcut = false;
     wizard = window.AtlasoUiPatterns.createWizard({
       form,
       dialog,
@@ -10369,6 +10441,7 @@ function initializeRoutesWanWizards() {
       validateStep,
       prepareReview,
       onOpen: ({ context: row }) => {
+        wizardGatewayShortcut = Boolean(row?.gateway_shortcut);
         const override = Boolean(row?.generated_override);
         const editing = Boolean(row?.id) && !override;
         form.action = editing ? config.editAction(row.id) : config.createAction;
@@ -10443,7 +10516,7 @@ function initializeRoutesWanWizards() {
             return { ok: false, message, ...routesWanWizardErrorTarget(form, kind, message) };
           }
           rememberRoutesWanTab(config.tab);
-          window.history.replaceState(null, "", `${managementUiPath(kind === "nat" ? "/traffic-publishing" : "/routes-wan")}#${config.tab}`);
+          window.history.replaceState(null, "", routesWanWizardSaveLocation(kind, config.tab, wizardGatewayShortcut));
           window.location.reload();
           return { valid: true, close: false };
         } catch (_error) {
