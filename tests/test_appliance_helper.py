@@ -180,6 +180,53 @@ def test_update_status_include_uses_a_non_rewriting_named_location(monkeypatch):
     assert "/__atlaso_appliance_update_status" not in written["content"]
 
 
+@pytest.mark.parametrize("https_enabled", [False, True])
+def test_management_nginx_renders_a_branded_502_on_the_proxy_listener(https_enabled):
+    """Attach the offline fallback to the management proxy and retain the redirect listener."""
+    helper = load_helper_module()
+    site = helper._management_nginx_config(
+        {"fqdn": "atlaso.example.test", "management_https_enabled": https_enabled},
+        Path("/etc/atlaso/management.pem"),
+        Path("/etc/atlaso/management.key"),
+    )
+    assert site.count("error_page 502 = @atlaso_management_bad_gateway;") == 1
+    assert site.count("location @atlaso_management_bad_gateway {") == 1
+    if https_enabled:
+        redirect, proxy = site.split("\nserver {", 2)[1:]
+        assert "return 308" in redirect
+        assert "@atlaso_management_bad_gateway" not in redirect
+        assert "@atlaso_management_bad_gateway" in proxy
+    body_line = next(line for line in site.splitlines() if "return 502 '<!doctype html>" in line)
+    assert "<h1>Atlaso management is temporarily unavailable</h1>" in body_line
+    assert 'alt="Atlaso"' in body_line
+    assert len(body_line.encode("utf-8")) < 4096
+
+
+def test_status_pages_embed_the_logo_from_the_installed_wheel(monkeypatch, tmp_path):
+    """Read the brand asset without importing the application or contacting its upstream."""
+    helper = load_helper_module()
+    source = HELPER_PATH.parents[2] / "atlaso"
+    logo_path = Path("app/static/brand/atlaso-logo-horizontal-dark.svg")
+    asset = (source / logo_path).read_bytes()
+    venv = tmp_path / "venv"
+    package = venv / "lib/python3.12/site-packages/atlaso"
+    packaged = package / logo_path
+    packaged.parent.mkdir(parents=True)
+    packaged.write_bytes(asset)
+    shutil.copy2(source / "appliance_status_pages.py", package)
+    monkeypatch.setattr(helper, "__file__", str(tmp_path / "bin" / "atlaso-helper"))
+    monkeypatch.setattr(helper, "ATLASO_VENV_LINK", venv)
+    logo = f"data:image/svg+xml;base64,{base64.b64encode(asset).decode('ascii')}"
+
+    directives = helper._appliance_status_pages()["management_gateway_error_directives"]
+    assert logo in "\n".join(directives())
+    assert logo in helper._render_appliance_update_status_html({})
+
+    packaged.unlink()
+    assert "<h1>" in "\n".join(directives())
+    assert "<progress" in helper._render_appliance_update_status_html({})
+
+
 def test_update_status_page_escapes_bounded_task_content():
     """Render a self-contained semantic hierarchy without HTML injection."""
     helper = load_helper_module()
