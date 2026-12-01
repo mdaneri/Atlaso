@@ -6229,6 +6229,7 @@ def test_factory_reset_directory_open_rejects_symlink(monkeypatch, tmp_path):
     parent_descriptor = 91
     closed: list[int] = []
 
+    monkeypatch.setattr(helper, "os", SimpleNamespace(**vars(helper.os)))
     monkeypatch.setattr(helper, "ATLASO_FACTORY_RESET_DIR", state_directory)
     monkeypatch.setattr(helper.os, "name", "posix")
     monkeypatch.setattr(helper.os, "O_DIRECTORY", 0x10000, raising=False)
@@ -6283,6 +6284,7 @@ def test_factory_reset_directory_open_rejects_unsafe_parent(monkeypatch, tmp_pat
     parent_descriptor = 92
     closed: list[int] = []
 
+    monkeypatch.setattr(helper, "os", SimpleNamespace(**vars(helper.os)))
     monkeypatch.setattr(helper, "ATLASO_FACTORY_RESET_DIR", state_directory)
     monkeypatch.setattr(helper.os, "name", "posix")
     monkeypatch.setattr(helper.os, "O_DIRECTORY", 0x10000, raising=False)

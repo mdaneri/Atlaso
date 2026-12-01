@@ -1,12 +1,12 @@
 [project]
 name = "atlaso"
-version = "0.9.548"
+version = "0.9.549"
 description = "Atlaso supports POC, lab, and test environments by simplifying deployment, maintenance, and validation."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-  "Authlib==1.9.10",
+  "Authlib==1.9.8",
   "argon2-cffi>=25.1.0",
   "cryptography>=42.0.0",
   "fastapi>=0.165.0",
@@ -37,7 +37,7 @@ dev = [
   "httpx>=0.28.1",
   "httpx2>=2.16.2",
   "markdown==3.11.3",
-  "markdown-it-py==4.3.0",
+  "markdown-it-py==4.2.0",
   "pre-commit>=4.7.0",
   "pyyaml==6.0.4",
   "pymdown-extensions==13.1.2",
