@@ -203,6 +203,7 @@ def test_acknowledgement_waits_for_independent_native_owner(tmp_path, monkeypatc
         value = original_fstat(descriptor)
         return SimpleNamespace(st_uid=0, st_mode=value.st_mode, st_nlink=value.st_nlink)
 
+    monkeypatch.setattr(helper, "os", SimpleNamespace(**vars(helper.os)))
     monkeypatch.setattr(helper.os, "fstat", root_metadata)
     script = (
         "import fcntl,os,sys;"
