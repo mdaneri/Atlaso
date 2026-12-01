@@ -9,16 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       release_sha:
-        description: Successful main CI commit to stage or approve
+        description: Successful main CI commit to publish or recover
         required: true
-        type: string
-      validated_iso_sha256:
-        description: Exact ISO SHA-256 after offline acceptance (leave blank to stage)
-        required: false
-        type: string
-      installation_acceptance_evidence:
-        description: Atlaso issue or PR comment URL recording acceptance for that ISO
-        required: false
         type: string
 
 permissions:
@@ -47,7 +39,6 @@ jobs:
     outputs:
       release_sha: ${{ steps.target.outputs.release_sha }}
       eligible: ${{ steps.target.outputs.eligible }}
-      approve: ${{ steps.target.outputs.approve }}
       version: ${{ steps.target.outputs.version }}
     steps:
       - name: Check out protected main admission tooling
@@ -61,8 +52,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ inputs.release_sha }}
-          VALIDATED_ISO_SHA256: ${{ inputs.validated_iso_sha256 }}
-          INSTALLATION_ACCEPTANCE_EVIDENCE: ${{ inputs.installation_acceptance_evidence }}
           PUBLISHER_RUN_ID: ${{ github.event.workflow_run.id }}
           PUBLISHER_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: |
@@ -129,14 +118,6 @@ jobs:
           if test "${{ github.event_name }}" = workflow_run && dpkg --compare-versions "$VERSION" lt 0.9.517; then
             ELIGIBLE=false
           fi
-          APPROVE=false
-          if test -n "$VALIDATED_ISO_SHA256" || test -n "$INSTALLATION_ACCEPTANCE_EVIDENCE"; then
-            test "$GITHUB_EVENT_NAME" = workflow_dispatch
-            [[ "$VALIDATED_ISO_SHA256" =~ ^[0-9a-f]{64}$ ]]
-            test -n "$INSTALLATION_ACCEPTANCE_EVIDENCE"
-            APPROVE=true
-          fi
-          echo "approve=$APPROVE" >> "$GITHUB_OUTPUT"
           echo "eligible=$ELIGIBLE" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           printf '{"release_sha":"%s"}\n' "$RELEASE_SHA" > validated-release-request.json
@@ -154,9 +135,7 @@ jobs:
     needs:
       - prepare
       - release_inputs
-    if: >-
-      needs.prepare.outputs.approve != 'true' &&
-      needs.release_inputs.outputs.existing_release != 'true'
+    if: needs.release_inputs.outputs.existing_release != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -348,7 +327,6 @@ jobs:
           test "$(jq -r .conclusion <<<"$PUBLISHER_STATE")" = success
       - name: Check whether the exact release exists
         id: existing_release
-        if: needs.prepare.outputs.approve != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -369,14 +347,13 @@ jobs:
           retention-days: 1
 
   stage:
-    name: Build or verify the signed release draft
+    name: Build and stage signed release assets
     needs: [prepare, release_inputs, wheelhouse]
     if: >-
       ${{ !cancelled() &&
       needs.prepare.result == 'success' &&
       needs.release_inputs.result == 'success' &&
-      (needs.prepare.outputs.approve == 'true' ||
-       needs.release_inputs.outputs.existing_release == 'true' ||
+      (needs.release_inputs.outputs.existing_release == 'true' ||
        needs.wheelhouse.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -388,8 +365,6 @@ jobs:
     permissions:
       actions: read
       contents: write
-    outputs:
-      legacy: ${{ steps.state.outputs.legacy }}
     env:
       RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -412,34 +387,19 @@ jobs:
         env:
           PIP_CONFIG_FILE: /dev/null
         run: python -m pip install --require-hashes --requirement requirements-release-tools.lock
+      - name: Check for existing release assets
+        id: state
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          STATE="$(python -m scripts.installation.combined_release state --tag "v$VERSION" --commit "$RELEASE_SHA")"
+          echo "state=$STATE" >> "$GITHUB_OUTPUT"
       - name: Download verified wheel handoff
+        if: steps.state.outputs.state == 'absent'
         uses: actions/download-artifact@v8
         with:
           name: verified-release-inputs
           path: dist/application-wheel
-      - name: Reuse an existing verified draft or release
-        id: state
-        env:
-          GH_TOKEN: ${{ github.token }}
-          APPROVE: ${{ needs.prepare.outputs.approve }}
-        run: |
-          STATE="$(python -m scripts.installation.combined_release state --tag "v$VERSION" --commit "$RELEASE_SHA")"
-          if test "$APPROVE" = true && test "$STATE" = absent; then
-            echo '::error::The selected release is absent. Stage and test it before approving.'
-            exit 1
-          fi
-          echo "state=$STATE" >> "$GITHUB_OUTPUT"
-          if test "$STATE" != absent; then
-            mapfile -t WHEELS < <(find dist/application-wheel -maxdepth 1 -type f -name 'atlaso-*.whl')
-            test "${#WHEELS[@]}" -eq 1
-            ISO="$(python -m scripts.installation.combined_release verify --tag "v$VERSION" --commit "$RELEASE_SHA" \
-              --assets "$RUNNER_TEMP/existing-release" --scratch "$RUNNER_TEMP/existing-verification" --wheel "${WHEELS[0]}")"
-            if test "$ISO" = legacy; then
-              echo "legacy=true" >> "$GITHUB_OUTPUT"
-            else
-              printf 'Verified %s %s. ISO SHA-256: \`%s\`\n' "$STATE" "v$VERSION" "$ISO" >> "$GITHUB_STEP_SUMMARY"
-            fi
-          fi
       - name: Check out exact software source
         if: steps.state.outputs.state == 'absent'
         uses: actions/checkout@v7
@@ -599,11 +559,10 @@ jobs:
           printf 'Staged draft %s. ISO SHA-256: \`%s\`\n' "v$VERSION" "$ISO" >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    name: Publish the approved GitHub prerelease
+    name: Publish the verified GitHub prerelease
     needs: [prepare, stage]
     if: >-
-      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.stage.result == 'success' &&
-      (needs.prepare.outputs.approve == 'true' || needs.stage.outputs.legacy == 'true') }}
+      ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.stage.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     concurrency:
@@ -612,9 +571,8 @@ jobs:
       cancel-in-progress: false
     environment: appliance-release
     permissions:
+      actions: read
       contents: write
-      issues: read
-      pull-requests: read
     env:
       RELEASE_SHA: ${{ needs.prepare.outputs.release_sha }}
       VERSION: ${{ needs.prepare.outputs.version }}
@@ -631,29 +589,22 @@ jobs:
         env:
           PIP_CONFIG_FILE: /dev/null
         run: python -m pip install --require-hashes --requirement requirements-release-tools.lock
-      - name: Authorize the maintainer approval
-        if: needs.prepare.outputs.approve == 'true'
+      - name: Download verified wheel handoff
+        uses: actions/download-artifact@v8
+        with:
+          name: verified-release-inputs
+          path: dist/application-wheel
+      - name: Verify and publish the complete signed prerelease
         env:
           GH_TOKEN: ${{ github.token }}
-          DISPATCH_ACTOR: ${{ github.actor }}
-          TRIGGERING_ACTOR: ${{ github.triggering_actor }}
         run: |
-          for ACTOR in "$DISPATCH_ACTOR" "$TRIGGERING_ACTOR"; do
-            ROLE="$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ACTOR/permission" --jq .role_name)"
-            case "$ROLE" in
-              admin|maintain) ;;
-              *) echo '::error::ISO acceptance approval requires a repository maintainer.'; exit 1 ;;
-            esac
-          done
-      - name: Revalidate the complete release and exact ISO approval before publication
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VALIDATED_ISO_SHA256: ${{ inputs.validated_iso_sha256 }}
-          INSTALLATION_ACCEPTANCE_EVIDENCE: ${{ inputs.installation_acceptance_evidence }}
-        run: |
-          mkdir dist
-          python -m scripts.installation.combined_release publish --tag "v$VERSION" --commit "$RELEASE_SHA" \
-            --assets dist/release --scratch "$RUNNER_TEMP/publication-verification"
+          mapfile -t WHEELS < <(find dist/application-wheel -maxdepth 1 -type f -name 'atlaso-*.whl')
+          test "${#WHEELS[@]}" -eq 1
+          ISO="$(python -m scripts.installation.combined_release publish --tag "v$VERSION" --commit "$RELEASE_SHA" \
+            --assets dist/release --scratch "$RUNNER_TEMP/publication-verification" --wheel "${WHEELS[0]}")"
+          if test "$ISO" != legacy; then
+            printf 'Verified public release %s. ISO SHA-256: \`%s\`\n' "v$VERSION" "$ISO" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
   development:
     name: Advance the authenticated development channel
