@@ -540,6 +540,10 @@ identity. Persistent startup evidence from an earlier boot or an earlier process
 
 ## Photon OS boundary
 
+Photon OS checks use TDNF's structured package list. Atlaso shows available updates when TDNF returns its default
+success code (`0`) or the update-available code (`100`) enabled by `dnf_check_update_compat=1`. Run **Check for updates**
+to refresh the Photon OS result.
+
 Manual and scheduled Photon checks/installations remain available. Before mutation, the helper records an inspection of
 the proposed tdnf transaction and queries all repository candidates with the Photon-supported `tdnf repoquery python3`
 interface, then deterministically selects the highest advertised minor ABI. It fails closed if that ABI is not listed in
