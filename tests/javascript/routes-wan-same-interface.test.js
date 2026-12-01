@@ -10,7 +10,7 @@ test("same-interface detection is local to the routing grid initializer", () => 
 });
 
 test("wizard review describes routed destinations for a same-interface permission", () => {
-  assert.match(appSource, /Same-interface gateway · \$\{sourceLabel\} source prefix → any routed destination via \$\{destinationLabel\}/);
+  assert.match(appSource, /Same-interface gateway · \$\{sourceScope\} → any routed destination via \$\{destinationLabel\}/);
   assert.doesNotMatch(appSource, /Routing source and destination must be different/);
 });
 

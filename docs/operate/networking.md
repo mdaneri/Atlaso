@@ -410,12 +410,16 @@ If you first need to convert a dedicated management interface to Access with **M
 complete that protected Network handoff before enabling Routing. Then review the lab default and permission and apply
 **Routing & WAN** and **Firewall** together. The management conversion cannot be combined with enabling forwarding.
 
-For example, with an Access interface at `192.168.1.254/24` and an upstream router at `192.168.1.1`, add or review an
-IPv4 **Default route** through gateway `192.168.1.1` on that same interface. Then add an IPv4 **Allow** Routing
-Permission with the interface selected for both endpoints. Configure a client on that subnet to use
-`192.168.1.254` as its default gateway. The upstream router must have a return path to the client subnet; in this
-same-subnet example it can reply directly, so source NAT is not required. Atlaso's own successful internet access does
-not prove that forwarded client traffic has a route or permission.
+For example, with an Access interface at `192.168.1.254/24` and an upstream router at `192.168.1.1`:
+
+1. Add or review an enabled IPv4 **Default route** through `192.168.1.1` on that same interface.
+2. In the default route's row menu, choose **Allow clients through this gateway**. The Routing Permission wizard
+   selects IPv4 **Allow** with the same interface at both ends. Review the source prefix, `192.168.1.0/24` in this
+   example, before saving. Review any existing permission for that path in **Routing Permissions**.
+3. After saving the new permission, review the **Routing & WAN** and **Firewall** changes in **Appliance Apply**.
+   Submit the reviewed plan, including its required dependencies.
+4. Configure a client on that subnet to use `192.168.1.254` as its default gateway and verify external connectivity
+   from that client. The upstream router can reply directly to the client on this shared subnet.
 
 Generated Firewall names for route-role permissions and management isolation use exact, case-sensitive interface
 identities and direction. Punctuation or case differences between interfaces remain distinct, and regenerating the
