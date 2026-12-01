@@ -499,19 +499,29 @@ def routing_firewall_targets(interfaces: list[PhysicalInterface], vlans: list[Vl
         if interface.oper_state == "missing" or normalize_interface_mode(interface.mode) == "trunk":
             continue
         networks = _networks_from_cidrs(interface.ip_cidr, interface.ipv6_cidr)
-        if not networks:
-            continue
         role = normalize_interface_role(interface.role)
-        targets.append({"name": interface.name, "role": role, "networks": networks})
+        if networks or role == "route":
+            targets.append({"name": interface.name, "role": role, "networks": networks})
     for vlan in vlans:
         if not vlan.enabled:
             continue
         networks = _networks_from_cidrs(vlan.ip_cidr, vlan.ipv6_cidr)
-        if not networks:
-            continue
         role = normalize_interface_role(vlan.role)
-        targets.append({"name": vlan.name, "role": role, "networks": networks})
+        if networks or role == "route":
+            targets.append({"name": vlan.name, "role": role, "networks": networks})
     return targets
+
+
+def automatic_routing_allowed(source: dict, destination: dict) -> bool:
+    """Allow automatic forwarding only between distinct Access targets."""
+    return source["name"] != destination["name"] and source["role"] == destination["role"] == "access"
+
+
+def routing_permission_destinations(source: dict, destination: dict, networks: list[str]) -> list[str]:
+    """Match routed destinations when a path needs explicit gateway admission."""
+    if source["name"] == destination["name"] or "route" in {source["role"], destination["role"]}:
+        return ["0.0.0.0/0" if ip_network(network).version == 4 else "::/0" for network in networks]
+    return networks
 
 
 def managed_routing_firewall_rules(
@@ -564,14 +574,14 @@ def managed_routing_firewall_rules(
     if not routing_enabled:
         return rules
 
-    route_targets = [target for target in lab_targets if target["role"] == "route"]
-    for source in route_targets:
-        for destination in route_targets:
-            if source["name"] == destination["name"] or not _common_routing_networks(source["networks"], destination["networks"]):
+    access_targets = [target for target in lab_targets if target["role"] == "access"]
+    for source in access_targets:
+        for destination in access_targets:
+            if not automatic_routing_allowed(source, destination) or not _common_routing_networks(source["networks"], destination["networks"]):
                 continue
             rules.append(
                 _routing_firewall_rule(
-                    name=_routing_generated_name("route", source["name"], destination["name"]),
+                    name=_routing_generated_name("access", source["name"], destination["name"]),
                     destination_interface=destination["name"],
                     policy_phase="automatic",
                     action="accept",
@@ -579,11 +589,11 @@ def managed_routing_firewall_rules(
                     source_networks=source["networks"],
                     destination_networks=destination["networks"],
                     priority=30,
-                    description=f"{ATLASO_ROUTING_FIREWALL_RULE_MARKER} from route-role networks.",
+                    description=f"{ATLASO_ROUTING_FIREWALL_RULE_MARKER} between Access networks.",
                 )
             )
 
-    allowed_pairs: set[tuple[str, str, int]] = set()
+    allowed_access_gateways: set[tuple[str, int]] = set()
     for rule in routing_rules or []:
         if not rule.enabled:
             continue
@@ -599,54 +609,59 @@ def managed_routing_firewall_rules(
             continue
         source_networks = [network for network in source["networks"] if not family or ip_network(network).version == family]
         destination_networks = [network for network in destination["networks"] if not family or ip_network(network).version == family]
-        if source["name"] == destination["name"]:
-            destination_networks = [
-                "0.0.0.0/0" if ip_network(network).version == 4 else "::/0"
-                for network in source_networks
-            ]
-        if not _common_routing_networks(source_networks, destination_networks):
+        common_families = _common_routing_networks(source_networks, destination_networks)
+        if not common_families or policy == "automatic":
             continue
-        if policy == "automatic":
-            continue
-        if policy == "allow":
-            common_families = {ip_network(network).version for network in source_networks} & {ip_network(network).version for network in destination_networks}
-            allowed_pairs.update((source["name"], destination["name"], version) for version in common_families)
+        uses_route_role = "route" in {source["role"], destination["role"]}
+        if policy == "allow" and source["name"] == destination["name"] and source["role"] == "access":
+            allowed_access_gateways.update((source["name"], version) for version in common_families)
         rule_identity = str(rule.id) if rule.id is not None else hashlib.sha256(rule.name.encode()).hexdigest()[:12]
         rules.append(
             _routing_firewall_rule(
                 name=f"routing-{rule_identity}-{_slug(rule.name)[:90]}",
                 destination_interface=destination["name"],
-                policy_phase=policy,
+                policy_phase="route-allow" if policy == "allow" and uses_route_role else policy,
                 action="drop" if policy == "deny" else "accept",
                 source_interface=source["name"],
                 source_networks=source_networks,
-                destination_networks=destination_networks,
+                destination_networks=routing_permission_destinations(source, destination, destination_networks),
                 priority=rule.priority,
                 description=f"{ATLASO_ROUTING_FIREWALL_RULE_MARKER} from explicit routing rule {rule.name}.",
             )
         )
-    permission_targets = [target for target in lab_targets if target["role"] in {"route", "access"}]
-    for source in permission_targets:
-        for destination in permission_targets:
-            same_interface = source["name"] == destination["name"]
-            if not same_interface and source["role"] == destination["role"] == "route":
+    for target in access_targets:
+        name = target["name"]
+        for network in target["networks"]:
+            version = ip_network(network).version
+            if (name, version) in allowed_access_gateways:
                 continue
-            for version in (4, 6):
-                if (source["name"], destination["name"], version) in allowed_pairs:
-                    continue
-                source_networks = [network for network in source["networks"] if ip_network(network).version == version]
-                destination_networks = [network for network in destination["networks"] if ip_network(network).version == version]
-                if same_interface:
-                    destination_networks = ["0.0.0.0/0" if version == 4 else "::/0"]
-                if not source_networks or not destination_networks:
-                    continue
-                rules.append(_routing_firewall_rule(
-                    name=_routing_default_deny_name(source["name"], destination["name"], version),
-                    destination_interface=destination["name"], policy_phase="deny", action="drop",
-                    source_interface=source["name"], source_networks=source_networks,
-                    destination_networks=destination_networks, priority=30,
-                    description=f"{ATLASO_ROUTING_FIREWALL_RULE_MARKER} from automatic Access isolation.",
-                ))
+            rules.append(_routing_firewall_rule(
+                name=_routing_default_deny_name(name, name, version),
+                destination_interface=name,
+                policy_phase="deny",
+                action="drop",
+                source_interface=name,
+                source_networks=[network],
+                destination_networks=routing_permission_destinations(target, target, [network]),
+                priority=30,
+                description=f"{ATLASO_ROUTING_FIREWALL_RULE_MARKER} from automatic gateway isolation.",
+            ))
+    for target in lab_targets:
+        if target["role"] != "route":
+            continue
+        name = target["name"]
+        for source_name, destination_name in [(name, ""), ("", name)]:
+            rules.append(_routing_firewall_rule(
+                name=_routing_generated_name("route-guard", source_name, destination_name),
+                source_interface=source_name,
+                destination_interface=destination_name,
+                policy_phase="route-guard",
+                action="drop",
+                source_networks=[],
+                destination_networks=[],
+                priority=30,
+                description=f"{ATLASO_ROUTING_FIREWALL_RULE_MARKER} requiring explicit Route permission.",
+            ))
     return rules
 
 
@@ -947,7 +962,9 @@ def validate_firewall_state(
         The validate firewall state result.
     """
     errors = validate_firewall_settings(settings)
-    if not settings.enabled and any(rule.enabled and rule.routing_policy_phase == "deny" for rule in generated_rules or []):
+    if not settings.enabled and any(
+        rule.enabled and rule.routing_policy_phase in {"deny", "route-guard"} for rule in generated_rules or []
+    ):
         errors.append("Enable Firewall before applying a routing deny (explicit or automatic); forwarding cannot be denied while Firewall is disabled.")
     seen_names: set[str] = set()
     for rule in effective_firewall_rules(
@@ -1015,6 +1032,12 @@ def render_nftables_config(
         ip_network(effective_management_source_cidr, strict=False)
     source_groups_by_id = {str(group.get("id", "")): group for group in source_groups or []}
     lines.append("table inet atlaso {")
+    route_boundary = [
+        item for item in generated_rules or []
+        if item.enabled and item.routing_policy_phase in {"route-allow", "route-guard"}
+    ]
+    if route_boundary:
+        lines.extend(_render_route_boundary(route_boundary, settings.allow_established, source_groups_by_id))
     for chain_name, policy in [
         ("input", settings.default_input_policy),
         ("forward", settings.default_forward_policy),
@@ -1046,6 +1069,8 @@ def render_nftables_config(
                     lines.append(f"    ct mark & 0xff000000 != 0xa7000000 {rendered}")
                 else:
                     lines.append(f"    {rendered}")
+        if chain_name == "forward" and route_boundary:
+            lines.append("    jump route_boundary")
         if settings.allow_established:
             lines.append('    ct state established,related accept comment "Atlaso established traffic"')
         if chain_name == "input" and not replace_atlaso_service_rules:
@@ -1055,7 +1080,7 @@ def render_nftables_config(
             # Minimal Photon installations need not include /etc/protocols.
             lines.append('    meta l4proto 58 accept comment "Atlaso IPv6 ICMP diagnostics"')
         for rule in sorted(
-            [item for item in chain_rules if item not in prelude],
+            [item for item in chain_rules if item not in prelude and item.routing_policy_phase != "route-guard"],
             key=lambda item: item.priority,
         ):
             for rendered_rule in _rule_family_variants(rule, source_groups_by_id):
@@ -1067,12 +1092,42 @@ def render_nftables_config(
     return "\n".join(lines) + "\n"
 
 
-def _render_rule(rule: FirewallRule, source_groups_by_id: dict[str, dict] | None = None) -> str:
+def _render_route_boundary(
+    rules: list[FirewallRule], allow_established: bool, source_groups_by_id: dict[str, dict],
+) -> list[str]:
+    """Require Route permission before general forward-chain rules can accept traffic."""
+    lines = ["  chain route_boundary {"]
+    for rule in rules:
+        if rule.routing_policy_phase != "route-allow":
+            continue
+        for variant in _rule_family_variants(rule, source_groups_by_id):
+            lines.append(f"    {_render_rule(variant, source_groups_by_id, action='return')}")
+            if allow_established:
+                reply_destination = _address_expr("daddr", variant.source)
+                lines.append(
+                    f'    iifname "{variant.routing_destination_interface}" oifname "{variant.interface_name}" '
+                    f'ct direction reply ct state established,related {reply_destination} '
+                    f'return comment "{_safe_comment(variant.name)} reply"'
+                )
+    for rule in rules:
+        if rule.routing_policy_phase == "route-guard":
+            rendered = _render_rule(rule, source_groups_by_id)
+            # Preserve separately reviewed, exactly marked managed port forwards.
+            lines.append(f"    ct status & dnat == 0 {rendered}")
+            lines.append(f"    ct mark & 0xff000000 != 0xa7000000 {rendered}")
+    lines.append("  }")
+    return lines
+
+
+def _render_rule(
+    rule: FirewallRule, source_groups_by_id: dict[str, dict] | None = None, *, action: str | None = None,
+) -> str:
     """Render rule.
 
     Args:
         rule: Rule consumed by render rule.
         source_groups_by_id: Stable identifier of the associated source groups by resource.
+        action: Optional verdict for rendering an authorization-only match.
 
 
     Returns:
@@ -1099,7 +1154,7 @@ def _render_rule(rule: FirewallRule, source_groups_by_id: dict[str, dict] | None
         parts.append(f"{protocol} dport {ports}")
     elif protocol in {"tcp", "udp"}:
         parts.append(f"meta l4proto {protocol}")
-    parts.append(rule.action)
+    parts.append(action or rule.action)
     parts.append(f'comment "{_safe_comment(rule.name)}"')
     return " ".join(parts)
 

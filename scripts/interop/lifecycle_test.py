@@ -4984,8 +4984,8 @@ def access_routing_allowed_check(args: argparse.Namespace) -> dict[str, Any]:
     return {"client_b_setup": client_b, "client_a_allowed": client_a}
 
 
-def route_role_routing_check(args: argparse.Namespace) -> dict[str, Any]:
-    """Return route role routing check.
+def route_role_gateway_blocked_check(args: argparse.Namespace) -> dict[str, Any]:
+    """Verify a Route VLAN cannot use the WAN gateway automatically.
 
     Args:
         args: Parsed command-line options consumed by the operation.
@@ -4996,37 +4996,37 @@ def route_role_routing_check(args: argparse.Namespace) -> dict[str, Any]:
         return {"skipped": "client hosts not provided"}
     client_b = ssh_command(args.client_b_host, args, client_b_wan_setup_command(args, include_site_route=False, include_vlan_route=True), role="client")
     require_success(client_b, "client B WAN route-role setup")
-    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args), role="client")
-    require_success(client_a, "client A route-role VLAN-to-WAN probe")
-    return {"client_b_setup": client_b, "client_a_route_role": client_a}
+    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args, expect_success=False), role="client")
+    require_success(client_a, "client A route-role VLAN-to-WAN expected block")
+    return {"client_b_setup": client_b, "client_a_blocked": client_a}
 
 
-def route_role_deny_payload(args: argparse.Namespace) -> dict[str, Any]:
-    """Describe the lifecycle-owned route-role override.
+def route_role_allow_payload(args: argparse.Namespace) -> dict[str, Any]:
+    """Describe the lifecycle-owned explicit Route gateway allow.
 
     Args:
         args: Lifecycle interface identities.
     """
     return {
-        "name": "Lifecycle route-role deny override",
+        "name": "Lifecycle route-role gateway allow",
         "enabled": True,
         "source_interface": f"{args.trunk_interface}.{args.vlan_id}",
         "destination_interface": args.wan_interface,
         "priority": 100,
-        "description": "Lifecycle check that explicit deny outranks generated route-role allow.",
-        "policy": "deny",
+        "description": "Lifecycle check that Route VLAN gateway forwarding requires an explicit allow.",
+        "policy": "allow",
         "ip_family": 4,
     }
 
 
-def remove_stale_route_role_deny(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
-    """Remove an interrupted prior run's override before the first route probe.
+def remove_stale_route_role_allow(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
+    """Remove an interrupted prior run's allow before the first Route probe.
 
     Args:
         client: Authenticated appliance client.
         args: Lifecycle interface identities.
     """
-    payload = route_role_deny_payload(args)
+    payload = route_role_allow_payload(args)
     existing = client.json_request("GET", "/api/v1/routing-permissions")
     matches = [row for row in existing if row.get("name") == payload["name"] and not row.get("generated")]
     if not matches:
@@ -5035,47 +5035,47 @@ def remove_stale_route_role_deny(client: HttpClient, args: argparse.Namespace) -
         "source_interface", "destination_interface", "priority", "description",
         "enabled", "policy", "ip_family"
     )):
-        raise LifecycleError("A route-role deny name collision needs manual review before lifecycle cleanup")
-    removed = remove_route_role_deny(client, matches[0]["id"])
+        raise LifecycleError("A route-role allow name collision needs manual review before lifecycle cleanup")
+    removed = remove_route_role_allow(client, matches[0]["id"])
     return {"removed": True, **removed}
 
 
-def configure_route_role_deny(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
-    """Override generated route-role forwarding with an explicit IPv4 deny.
+def configure_route_role_allow(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
+    """Allow Route VLAN traffic through the configured gateway explicitly.
 
     Args:
         client: Authenticated appliance client.
         args: Lifecycle interface identities.
     """
-    payload = route_role_deny_payload(args)
+    payload = route_role_allow_payload(args)
     existing = client.json_request("GET", "/api/v1/routing-permissions")
     saved = next((row for row in existing if row.get("name") == payload["name"] and not row.get("generated")), None)
     if saved is None:
         result = client.json_request("POST", "/api/v1/routing-permissions", json_body=payload)
     else:
         result = client.json_request("PUT", f"/api/v1/routing-permissions/{saved['id']}", json_body=payload)
-    if result.get("policy") != "deny" or result.get("apply_state") not in {"pending", "applied"}:
-        raise LifecycleError("Route-role deny override was not saved as enforceable intent")
+    if result.get("policy") != "allow" or result.get("apply_state") not in {"pending", "applied"}:
+        raise LifecycleError("Route-role gateway allow was not saved as enforceable intent")
     return {"id": result["id"], "source_interface": payload["source_interface"]}
 
 
-def route_role_deny_check(args: argparse.Namespace) -> dict[str, Any]:
-    """Prove route-role traffic is blocked after the deny reaches the host.
+def route_role_gateway_allowed_check(args: argparse.Namespace) -> dict[str, Any]:
+    """Prove the explicit Route gateway allow reaches the host.
 
     Args:
         args: Lifecycle client and interface identities.
     """
     if args.skip_client_checks or not args.client_a_host or not args.client_b_host:
-        return {"skipped": "route-role deny needs both lifecycle clients"}
+        return {"skipped": "Route gateway test needs both lifecycle clients"}
     client_b = ssh_command(args.client_b_host, args, client_b_wan_setup_command(args, include_site_route=False, include_vlan_route=True), role="client")
-    require_success(client_b, "client B WAN route-role setup before deny")
-    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args, expect_success=False), role="client")
-    require_success(client_a, "client A route-role denial")
-    return {"client_b_setup": client_b, "client_a_blocked": client_a}
+    require_success(client_b, "client B WAN route-role setup after explicit allow")
+    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args), role="client")
+    require_success(client_a, "client A explicit route-role gateway allow")
+    return {"client_b_setup": client_b, "client_a_allowed": client_a}
 
 
-def remove_route_role_deny(client: HttpClient, rule_id: int | str) -> dict[str, Any]:
-    """Restore generated route-role behavior before the remaining WAN checks.
+def remove_route_role_allow(client: HttpClient, rule_id: int | str) -> dict[str, Any]:
+    """Remove the exact lifecycle-owned Route gateway permission.
 
     Args:
         client: Authenticated appliance client.
@@ -5083,7 +5083,7 @@ def remove_route_role_deny(client: HttpClient, rule_id: int | str) -> dict[str, 
     """
     status, _body, _headers = client.request("DELETE", f"/api/v1/routing-permissions/{rule_id}")
     if status != 204:
-        raise LifecycleError(f"Route-role deny removal failed with HTTP {status}")
+        raise LifecycleError(f"Route-role gateway allow removal failed with HTTP {status}")
     return {"removed_rule_id": rule_id}
 
 
@@ -5707,21 +5707,21 @@ def run_routing_wan_lifecycle(results: list[StepResult], client: HttpClient, arg
     run_step(results, "configure-firewall", configure_firewall, client, args)
     policy = run_step(results, "configure-wan-policy", configure_wan_policy, client, args)
     run_step(results, "configure-routes-nat", configure_routes_nat, client, args, policy)
-    run_step(results, "remove-stale-route-role-deny", remove_stale_route_role_deny, client, args)
+    run_step(results, "remove-stale-route-role-allow", remove_stale_route_role_allow, client, args)
     run_step(results, "apply-routing-wan-before-access-rule", apply_units, client, ["network", "firewall", "wan"], args)
     run_step(results, "host-state-checks-before-access-rule", routing_host_state_checks, args)
-    run_step(results, "route-role-routing-check", route_role_routing_check, args)
+    run_step(results, "route-role-gateway-blocked-check", route_role_gateway_blocked_check, args)
     run_step(results, "access-routing-blocked-check", access_routing_blocked_check, args)
     run_step(results, "configure-routing-permissions", configure_routing_permissions, client, args)
     run_step(results, "apply-routing-wan-after-access-rule", apply_units, client, ["firewall", "wan"], args)
     run_step(results, "host-state-checks", routing_host_state_checks, args)
     run_step(results, "access-routing-allowed-check", access_routing_allowed_check, args)
-    deny = run_step(results, "configure-route-role-deny", configure_route_role_deny, client, args)
-    run_step(results, "apply-route-role-deny", apply_units, client, ["firewall", "wan"], args)
-    run_step(results, "route-role-deny-check", route_role_deny_check, args)
-    run_step(results, "remove-route-role-deny", remove_route_role_deny, client, deny["id"])
-    run_step(results, "apply-route-role-restore", apply_units, client, ["firewall", "wan"], args)
-    run_step(results, "route-role-restored-check", route_role_routing_check, args)
+    allow = run_step(results, "configure-route-role-allow", configure_route_role_allow, client, args)
+    run_step(results, "apply-route-role-allow", apply_units, client, ["firewall", "wan"], args)
+    run_step(results, "route-role-gateway-allowed-check", route_role_gateway_allowed_check, args)
+    run_step(results, "remove-route-role-allow", remove_route_role_allow, client, allow["id"])
+    run_step(results, "apply-route-role-allow-restore", apply_units, client, ["firewall", "wan"], args)
+    run_step(results, "route-role-gateway-restored-check", route_role_gateway_blocked_check, args)
     run_step(results, "wan-packet-loss-check", wan_packet_loss_check, client, args)
 
 
@@ -5867,18 +5867,18 @@ def format_step_summary(step: dict[str, Any]) -> str:
         "apply-lifecycle-units",
         "apply-routing-wan-before-access-rule",
         "apply-routing-wan-after-access-rule",
-        "apply-route-role-deny",
-        "apply-route-role-restore",
+        "apply-route-role-allow",
+        "apply-route-role-allow-restore",
     }:
         detail = ", ".join(evidence.get("selected_units", []))
     elif name in {"host-state-checks", "host-state-checks-before-access-rule"}:
         detail = ", ".join(sorted(evidence.keys()))
     elif name == "access-routing-blocked-check":
         detail = "SiteA access to WAN blocked before explicit permission"
-    elif name in {"route-role-routing-check", "route-role-restored-check"}:
-        detail = "route-role VLAN to WAN forwarding passed"
-    elif name == "route-role-deny-check":
-        detail = "explicit IPv4 deny blocked generated route-role forwarding"
+    elif name in {"route-role-gateway-blocked-check", "route-role-gateway-restored-check"}:
+        detail = "Route VLAN gateway forwarding blocked without explicit permission"
+    elif name == "route-role-gateway-allowed-check":
+        detail = "explicit IPv4 Allow permitted Route VLAN gateway forwarding"
     elif name == "configure-routing-permissions":
         rule = evidence.get("routing_rule") or {}
         detail = f"{rule.get('source_interface', '')} to {rule.get('destination_interface', '')}"

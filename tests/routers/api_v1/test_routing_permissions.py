@@ -186,6 +186,45 @@ def test_generated_routing_permissions_are_read_only(client):
     assert deleted.json()["error_code"] == "HTTP_ERROR"
 
 
+@pytest.mark.parametrize(("source_role", "destination_role", "default"), [
+    ("access", "access", "automatic allow"),
+    ("access", "route", "automatic deny"),
+    ("route", "access", "automatic deny"),
+    ("route", "route", "automatic deny"),
+])
+def test_role_defaults_project_to_both_directions(client, source_role, destination_role, default):
+    """Expose each new default and keep gateway Allow directional."""
+    from atlaso.app.database import SessionLocal
+    from atlaso.app.models import PhysicalInterface, VlanInterface
+    from atlaso.app.services.routes_wan import save_routes_wan_settings
+
+    _prepare_generated_targets()
+    with SessionLocal() as db:
+        db.scalar(select(PhysicalInterface).where(PhysicalInterface.name == "eth2")).role = source_role
+        db.scalar(select(VlanInterface).where(VlanInterface.name == "eth1.20")).role = destination_role
+        save_routes_wan_settings(db, routing_enabled=True, nat_enabled=False, wan_simulation_enabled=False)
+        db.commit()
+    writer, _ = create_token(client, scopes=["read:routes", "write:routes"])
+    headers = {"Authorization": f"Bearer {writer}"}
+    path = "/api/v1/routing-permissions"
+
+    def read_pair():
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        return {
+            row["source_interface"]: row["effective_action"]
+            for row in response.json()
+            if row["generated"] and {row["source_interface"], row["destination_interface"]} == {"eth2", "eth1.20"}
+        }
+
+    assert read_pair() == {"eth2": default, "eth1.20": default}
+    response = client.post(path, headers=headers, json=_permission_payload(policy="allow"))
+    assert response.status_code == 201, response.text
+    expected_destinations = ["0.0.0.0/0"] if "route" in {source_role, destination_role} else ["198.51.100.0/24"]
+    assert response.json()["destination_networks"] == expected_destinations
+    assert read_pair() == {"eth2": "explicit allow", "eth1.20": default}
+
+
 def test_routing_permission_rejects_unknown_policy_and_boolean_family(client):
     """Reject enum violations and bool values masquerading as integer families.
 

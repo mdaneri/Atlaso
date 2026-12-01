@@ -1089,7 +1089,7 @@ def test_focused_routing_enables_global_settings_before_first_apply(monkeypatch)
         observed.append(name)
         if name == "configure-routing-wan-settings":
             return operation(*step_args)
-        if name == "configure-route-role-deny":
+        if name == "configure-route-role-allow":
             return {"id": 17}
         return {}
 
@@ -1102,8 +1102,8 @@ def test_focused_routing_enables_global_settings_before_first_apply(monkeypatch)
     assert observed.index(settings) < observed.index("apply-routing-wan-before-access-rule")
 
 
-def test_route_role_deny_lifecycle_uses_saved_override_and_restores_generated_behavior():
-    """The focused lifecycle exercises an explicit deny over generated route-role allow."""
+def test_route_role_gateway_lifecycle_requires_and_removes_explicit_allow():
+    """The focused lifecycle exercises explicit Route gateway authorization."""
     lifecycle = load_lifecycle_module()
     args = lifecycle.parse_args(["--password", "test", "--routing-wan-only", "--plan-only"])
 
@@ -1124,7 +1124,7 @@ def test_route_role_deny_lifecycle_uses_saved_override_and_restores_generated_be
             self.calls.append((method, path, json_body))
             if method == "GET":
                 return []
-            return {"id": 17, "policy": "deny", "apply_state": "pending"}
+            return {"id": 17, "policy": "allow", "apply_state": "pending"}
 
         def request(self, method, path):
             """Capture a Routing Permission API request.
@@ -1137,27 +1137,28 @@ def test_route_role_deny_lifecycle_uses_saved_override_and_restores_generated_be
             return 204, "", {}
 
     client = FakeClient()
-    override = lifecycle.configure_route_role_deny(client, args)
-    restored = lifecycle.remove_route_role_deny(client, override["id"])
+    override = lifecycle.configure_route_role_allow(client, args)
+    restored = lifecycle.remove_route_role_allow(client, override["id"])
 
     assert override == {"id": 17, "source_interface": f"{args.trunk_interface}.{args.vlan_id}"}
     assert client.calls[1][0:2] == ("POST", "/api/v1/routing-permissions")
-    assert client.calls[1][2]["policy"] == "deny"
+    assert client.calls[1][2]["policy"] == "allow"
     assert client.calls[1][2]["ip_family"] == 4
     assert restored == {"removed_rule_id": 17}
     assert client.calls[2][0:2] == ("DELETE", "/api/v1/routing-permissions/17")
-    assert 'test "$rc" -eq 1' in lifecycle.client_a_route_role_to_wan_command(args, expect_success=False)
+    assert "test \"$rc\" -eq 1" not in lifecycle.client_a_route_role_to_wan_command(args)
+    assert "test \"$rc\" -eq 1" in lifecycle.client_a_route_role_to_wan_command(args, expect_success=False)
 
 
-def test_route_role_deny_lifecycle_reconciles_stale_override_before_forwarding_probe(monkeypatch):
-    """A resumed run removes its old deny before proving generated forwarding.
+def test_route_role_allow_lifecycle_reconciles_stale_override_before_forwarding_probe(monkeypatch):
+    """A resumed run removes its prior Route allow before checking the default.
 
     Args:
         monkeypatch: Replaces lifecycle steps with an ordering recorder.
     """
     lifecycle = load_lifecycle_module()
     args = lifecycle.parse_args(["--password", "test", "--routing-wan-only", "--plan-only"])
-    payload = lifecycle.route_role_deny_payload(args)
+    payload = lifecycle.route_role_allow_payload(args)
 
     class FakeClient:
         """Expose one lifecycle-owned saved override."""
@@ -1187,14 +1188,14 @@ def test_route_role_deny_lifecycle_reconciles_stale_override_before_forwarding_p
             return 204, "", {}
 
     client = FakeClient()
-    assert lifecycle.remove_stale_route_role_deny(client, args) == {"removed": True, "removed_rule_id": 17}
+    assert lifecycle.remove_stale_route_role_allow(client, args) == {"removed": True, "removed_rule_id": 17}
     assert client.calls == [("GET", "/api/v1/routing-permissions"),
                             ("DELETE", "/api/v1/routing-permissions/17")]
     for field, changed in (("description", "Unrelated operator rule"),
                            ("enabled", False), ("priority", 200)):
         client.saved = {**payload, "id": 17, "generated": False, field: changed}
         with pytest.raises(lifecycle.LifecycleError, match="name collision"):
-            lifecycle.remove_stale_route_role_deny(client, args)
+            lifecycle.remove_stale_route_role_allow(client, args)
         assert client.calls[-1] == ("GET", "/api/v1/routing-permissions")
 
     steps = []
@@ -1209,14 +1210,16 @@ def test_route_role_deny_lifecycle_reconciles_stale_override_before_forwarding_p
             *_args: Unused step arguments.
         """
         steps.append(name)
-        if name == "configure-route-role-deny":
+        if name == "configure-route-role-allow":
             return {"id": 17}
         return {}
 
     monkeypatch.setattr(lifecycle, "run_step", record_step)
     lifecycle.run_routing_wan_lifecycle([], client, args)
-    assert steps.index("remove-stale-route-role-deny") < steps.index("apply-routing-wan-before-access-rule")
-    assert steps.index("remove-stale-route-role-deny") < steps.index("route-role-routing-check")
+    assert steps.index("remove-stale-route-role-allow") < steps.index("apply-routing-wan-before-access-rule")
+    assert steps.index("remove-stale-route-role-allow") < steps.index("route-role-gateway-blocked-check")
+    assert steps.index("configure-route-role-allow") < steps.index("route-role-gateway-allowed-check")
+    assert steps.index("remove-route-role-allow") < steps.index("route-role-gateway-restored-check")
 
 
 def test_oidc_only_plan_is_focused_and_mutually_exclusive():
@@ -2016,10 +2019,11 @@ def test_routing_wan_only_enables_global_settings_before_apply_and_access_rule(m
     monkeypatch.setattr(lifecycle, "configure_firewall", lambda *_args: {})
     monkeypatch.setattr(lifecycle, "configure_wan_policy", lambda *_args: {"id": 1})
     monkeypatch.setattr(lifecycle, "configure_routes_nat", lambda *_args: {})
-    monkeypatch.setattr(lifecycle, "remove_stale_route_role_deny", lambda *_args: {})
-    monkeypatch.setattr(lifecycle, "configure_route_role_deny", lambda *_args: {"id": 17})
-    monkeypatch.setattr(lifecycle, "route_role_deny_check", lambda *_args: {})
-    monkeypatch.setattr(lifecycle, "remove_route_role_deny", lambda *_args: {})
+    monkeypatch.setattr(lifecycle, "remove_stale_route_role_allow", lambda *_args: {})
+    monkeypatch.setattr(lifecycle, "configure_route_role_allow", lambda *_args: {"id": 17})
+    monkeypatch.setattr(lifecycle, "route_role_gateway_blocked_check", lambda *_args: {})
+    monkeypatch.setattr(lifecycle, "route_role_gateway_allowed_check", lambda *_args: {})
+    monkeypatch.setattr(lifecycle, "remove_route_role_allow", lambda *_args: {})
     monkeypatch.setattr(
         lifecycle,
         "apply_units",
@@ -2032,7 +2036,12 @@ def test_routing_wan_only_enables_global_settings_before_apply_and_access_rule(m
     )
     monkeypatch.setattr(
         lifecycle,
-        "route_role_routing_check",
+        "route_role_gateway_blocked_check",
+        lambda *_args: events.append(("route-role-blocked-check",)),
+    )
+    monkeypatch.setattr(
+        lifecycle,
+        "route_role_gateway_allowed_check",
         lambda *_args: events.append(("route-role-check",)),
     )
     monkeypatch.setattr(
@@ -2058,8 +2067,15 @@ def test_routing_wan_only_enables_global_settings_before_apply_and_access_rule(m
     first_apply_index = next(i for i, event in enumerate(events) if event[0] == "apply")
     host_check_index = next(i for i, event in enumerate(events) if event[0] == "host-state-check")
     blocked_check_index = next(i for i, event in enumerate(events) if event[0] == "blocked-access-check")
+    route_blocked_index = next(i for i, event in enumerate(events) if event == ("route-role-blocked-check",))
     access_rule_index = next(i for i, event in enumerate(events) if event[0] == "access-rule")
     allowed_check_index = next(i for i, event in enumerate(events) if event[0] == "allowed-access-check")
+    route_allow_index = next(i for i, event in enumerate(events) if event == ("step", "configure-route-role-allow"))
+    gateway_allow_apply_index = next(i for i, event in enumerate(events) if event == ("step", "apply-route-role-allow"))
+    route_allowed_check_index = next(i for i, event in enumerate(events) if event == ("step", "route-role-gateway-allowed-check"))
+    route_allow_remove_index = next(i for i, event in enumerate(events) if event == ("step", "remove-route-role-allow"))
+    route_default_restore_index = next(i for i, event in enumerate(events) if event == ("step", "apply-route-role-allow-restore"))
+    route_restored_check_index = next(i for i, event in enumerate(events) if event == ("step", "route-role-gateway-restored-check"))
 
     assert events[settings_index] == (
         "settings", "PUT", "/api/v1/routes-wan/settings",
@@ -2067,6 +2083,9 @@ def test_routing_wan_only_enables_global_settings_before_apply_and_access_rule(m
     )
     assert settings_index < first_apply_index < host_check_index < blocked_check_index < access_rule_index
     assert access_rule_index < allowed_check_index
+    assert host_check_index < route_blocked_index < access_rule_index
+    assert allowed_check_index < route_allow_index < gateway_allow_apply_index < route_allowed_check_index
+    assert route_allowed_check_index < route_allow_remove_index < route_default_restore_index < route_restored_check_index
     assert events[first_apply_index] == ("apply", ("network", "firewall", "wan"))
 
 
