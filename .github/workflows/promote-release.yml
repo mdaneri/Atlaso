@@ -15,7 +15,7 @@ on:
         required: true
         type: string
       physical_acceptance_evidence:
-        description: Maintainer issue or PR comment confirming physical acceptance for a stable promotion
+        description: Maintainer issue or PR comment confirming disconnected UEFI and physical acceptance for stable
         required: false
         type: string
 
@@ -72,7 +72,7 @@ jobs:
         env:
           PIP_CONFIG_FILE: /dev/null
         run: python -m pip install --require-hashes --requirement requirements-release-tools.lock
-      - name: Verify exact physical acceptance for stable promotion
+      - name: Verify exact ISO acceptance for stable promotion
         id: acceptance
         if: inputs.channel == 'stable'
         env:
