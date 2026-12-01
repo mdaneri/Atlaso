@@ -28,6 +28,7 @@ from atlaso.app.services.vcf_private_registry import (
     VCF_REGISTRY_DEFAULT_HOSTNAME,
     vcf_registry_endpoint,
 )
+from atlaso.appliance_status_pages import management_gateway_error_directives
 
 PUBLIC_SERVICES_STAGED_CONFIG_PATH = "/var/lib/atlaso/apply/public-services/atlaso-public-services.conf"
 PUBLIC_SERVICES_NGINX_SITE_PATH = "/etc/atlaso/nginx/sites.d/public-services.conf"
@@ -387,6 +388,7 @@ def _oidc_https_server_lines(
         "",
         *_proxy_location("^~ /identity/", upstream_host, upstream_port, forwarded_proto="https"),
         "",
+        *(management_gateway_error_directives() if management_ui else []),
         *(_management_terminal_proxy_locations(upstream_host, upstream_port) if management_ui else []),
         *_management_or_not_found_location(management_ui, upstream_host, upstream_port),
         "}",
@@ -444,6 +446,7 @@ def _ca_https_server_lines(
         "",
         *_proxy_location("= /favicon.ico", upstream_host, upstream_port, forwarded_proto="https"),
         "",
+        *(management_gateway_error_directives() if management_ui else []),
         *(_management_terminal_proxy_locations(upstream_host, upstream_port) if management_ui else []),
         *_management_or_not_found_location(management_ui, upstream_host, upstream_port),
         "}",
@@ -513,6 +516,7 @@ def _ip_scoped_https_server_lines(
         f"  ssl_certificate {management_certificate_path if management_ui else ca_certificate_path};",
         f"  ssl_certificate_key {management_key_path if management_ui else ca_key_path};",
         "  client_max_body_size 1g;",
+        *(management_gateway_error_directives() if management_ui else []),
         "",
         *_proxy_location("= /", upstream_host, upstream_port, forwarded_proto="https"),
         "",
@@ -606,6 +610,7 @@ def _terminal_https_server_lines(
         f"  server_name {_nginx_server_name(address)};",
         f"  ssl_certificate {management_certificate_path if management_ui else certificate_path};",
         f"  ssl_certificate_key {management_key_path if management_ui else key_path};",
+        *(management_gateway_error_directives() if management_ui else []),
         "",
         *_proxy_location("= /", upstream_host, upstream_port, forwarded_proto="https"),
         "",
@@ -653,6 +658,7 @@ def _management_https_server_lines(
         f"  ssl_certificate {certificate_path};",
         f"  ssl_certificate_key {key_path};",
         "  client_max_body_size 1g;",
+        *management_gateway_error_directives(),
         "",
         *_proxy_location(
             "= /terminal/ws",

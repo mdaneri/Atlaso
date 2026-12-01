@@ -11425,6 +11425,19 @@ def _handle_public_services(
     return 2
 
 
+def _appliance_status_pages() -> dict:
+    """Load the status renderer from the source checkout or installed Atlaso wheel."""
+    helper_path = Path(__file__).resolve()
+    if helper_path.parent.name == "appliance" and helper_path.parent.parent.name == "scripts":
+        renderer = helper_path.parents[2] / "atlaso/appliance_status_pages.py"
+    else:
+        renderer = next(ATLASO_VENV_LINK.glob("lib/python*/site-packages/atlaso/appliance_status_pages.py"), None)
+    if renderer is None or not renderer.is_file():
+        # A missing package must not prevent recovery or nginx configuration.
+        return {}
+    return runpy.run_path(str(renderer))
+
+
 def _management_proxy_location(upstream_host: str, upstream_port: int, forwarded_proto: str,
                                *, location: str = "/", include_server: bool = True) -> list[str]:
     """Perform management proxy location.
@@ -11436,25 +11449,29 @@ def _management_proxy_location(upstream_host: str, upstream_port: int, forwarded
         location: Exact internal management location to proxy.
         include_server: Emit shared server limits, maintenance and upload handling once.
     """
-    server = [
-        "  client_max_body_size 1g;",
-        _release_maintenance_condition(),
-        "  location = /ui/management/vcf-helper/sddc-manager/ovas/upload {",
-        "    client_max_body_size 16g;",
-        "    proxy_request_buffering off;",
-        "    proxy_read_timeout 1800s;",
-        f"    proxy_pass http://{upstream_host}:{upstream_port};",
-        "    proxy_http_version 1.1;",
-        "    proxy_set_header Host $host;",
-        "    proxy_set_header X-Real-IP $remote_addr;",
-        "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
-        f"    proxy_set_header X-Forwarded-Proto {forwarded_proto};",
-        "    proxy_set_header X-Atlaso-Listener-Address $server_addr;",
-        '    proxy_set_header X-Atlaso-Depot-Basic-User "";',
-        "  }",
-    ]
+    server = []
+    if include_server:
+        status_pages = _appliance_status_pages()
+        server = [
+            "  client_max_body_size 1g;",
+            _release_maintenance_condition(),
+            *(status_pages["management_gateway_error_directives"]() if status_pages else []),
+            "  location = /ui/management/vcf-helper/sddc-manager/ovas/upload {",
+            "    client_max_body_size 16g;",
+            "    proxy_request_buffering off;",
+            "    proxy_read_timeout 1800s;",
+            f"    proxy_pass http://{upstream_host}:{upstream_port};",
+            "    proxy_http_version 1.1;",
+            "    proxy_set_header Host $host;",
+            "    proxy_set_header X-Real-IP $remote_addr;",
+            "    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+            f"    proxy_set_header X-Forwarded-Proto {forwarded_proto};",
+            "    proxy_set_header X-Atlaso-Listener-Address $server_addr;",
+            '    proxy_set_header X-Atlaso-Depot-Basic-User "";',
+            "  }",
+        ]
     return [
-        *(server if include_server else []),
+        *server,
         f"  location {location} {{",
         f"    proxy_pass http://{upstream_host}:{upstream_port};",
         "    proxy_http_version 1.1;",
@@ -27956,11 +27973,20 @@ def _render_appliance_update_status_html(snapshot: dict[str, object]) -> str:
     refresh_target = "?job_id=" + quote(str(snapshot.get("task_id") or ""), safe="")
     progress = max(0, min(100, int(snapshot.get("progress_percent") or 0)))
     title = html.escape(phase_labels.get(phase, "Appliance update in progress"))
+    status_pages = _appliance_status_pages()
+    status_style = status_pages.get("STATUS_STYLE", "")
+    logo = status_pages["render_status_logo"]() if status_pages else "<div>Atlaso</div>"
     return f"""<!doctype html>
 <html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">
-<meta http-equiv=\"refresh\" content=\"3;url={refresh_target}\"><title>{title} Ãƒâ€šÃ‚Â· Atlaso</title>
-<style>:root{{color-scheme:dark;background:#07121f;color:#f4f7fb;font:16px system-ui,sans-serif}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#17334f,#07121f 55%)}}main{{width:min(42rem,calc(100% - 2rem));background:#0d2033;border:1px solid #31506b;border-radius:1rem;padding:clamp(1.25rem,4vw,2.5rem);box-shadow:0 1rem 3rem #0008}}.brand{{font-weight:800;letter-spacing:.12em;color:#73d6ff}}h1{{font-size:clamp(1.5rem,4vw,2.25rem);margin:.75rem 0 .5rem}}p{{color:#bfd0df}}code{{word-break:break-all;color:#dff6ff}}progress{{width:100%;height:1rem;accent-color:#35bff5}}ol{{list-style:none;padding:0;margin:1.5rem 0 0;display:grid;gap:.65rem}}.step{{display:flex;justify-content:space-between;gap:1rem;align-items:center;border-top:1px solid #29445d;padding:.85rem 0}}small{{display:block;color:#a9bdcf;text-transform:capitalize;margin-top:.2rem}}.percent{{font-variant-numeric:tabular-nums}}footer{{font-size:.875rem;color:#9eb1c1;margin-top:1.5rem}}@media (prefers-contrast:more){{main{{border-width:2px}}}}</style></head>
-<body><main aria-labelledby=\"update-title\"><div class=\"brand\">ATLASO</div><h1 id=\"update-title\">{title}</h1>
+<meta http-equiv=\"refresh\" content=\"3;url={refresh_target}\"><title>{title} | Atlaso</title>
+<style>{status_style}
+code{{word-break:break-all;color:#dff6ff}}progress{{width:100%;height:1rem;accent-color:#35bff5}}
+ol{{list-style:none;padding:0;margin:1.5rem 0 0;display:grid;gap:.65rem}}
+.step{{display:flex;justify-content:space-between;gap:1rem;align-items:center;border-top:1px solid #29445d;padding:.85rem 0}}
+small{{display:block;color:#a9bdcf;text-transform:capitalize;margin-top:.2rem}}
+.percent{{font-variant-numeric:tabular-nums}}footer{{font-size:.875rem;color:#9eb1c1;margin-top:1.5rem}}
+</style></head>
+<body><main aria-labelledby=\"update-title\">{logo}<h1 id=\"update-title\">{title}</h1>
 <p>The appliance control plane is temporarily unavailable while this durable task completes.</p><p>Task <code>{task_id}</code></p>
 <progress max=\"100\" value=\"{progress}\" aria-label=\"Parent task progress\">{progress}%</progress><p>{progress}% complete</p>
 <ol aria-label=\"Ordered update streams\">{''.join(rows)}</ol><footer role=\"status\">This page refreshes every 3 seconds. Retry ordinary appliance actions after the task becomes terminal.</footer></main></body></html>\n"""

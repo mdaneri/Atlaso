@@ -206,6 +206,17 @@ HTTP `/openapi.json`.
 It never falls back to unvalidated host commands. A validation, bootstrap, firewall, nginx, service, or readiness
 failure names the failing layer on the console and leaves unapplied desired state pending for review in the web UI.
 
+## Recover a management 502
+
+The branded fallback is available after Atlaso generates the management listener configuration. Existing appliances
+pick it up the next time the relevant [Appliance Apply](appliance-apply.md) operation regenerates the listener.
+
+An Atlaso-branded **502 Bad Gateway** page means nginx answered the browser but could not reach the Atlaso management
+service. Wait briefly and reload the management page. If the error persists, use the local console to inspect the
+displayed service exceptions and follow [Verify recovery](#verify-recovery) after service access returns. For an
+intentional Appliance Update, follow its separate [update status page](appliance-update.md#update-only-browser-surface),
+which reports progress with HTTP 503.
+
 ## Isolate or restore appliance services
 
 Use **Disable all appliance services** when troubleshooting requires maintenance isolation. Atlaso records the current

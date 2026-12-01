@@ -37,6 +37,7 @@ def test_service_hostname_terminal_upgrade_respects_management_cohosting(service
     hostname_server = next(block for block in config.split("\nserver {") if "server_name service.example.test;" in block)
     # OIDC on another port does not cohost management; CA uses its fixed HTTPS port.
     eligible = management_ui and (service_id == "ca" or service_port == 443)
+    assert ("error_page 502 = @atlaso_management_bad_gateway;" in hostname_server) == eligible
     for path in ("/terminal/ws", "/ui/management/terminal/ws"):
         location = f"location = {path} {{"
         if not eligible:
@@ -80,10 +81,12 @@ def test_flagged_address_has_one_management_certificate_default(address, managem
         terminal_certificate_path="/terminal.crt", terminal_key_path="/terminal.key",
     )
     assert config.count("default_server") == int(management_ui)
+    assert config.count("error_page 502 = @atlaso_management_bad_gateway;") == (3 if management_ui else 0)
     if management_ui:
         default_block = next(block for block in config.split("\nserver {") if "default_server" in block)
         assert "ssl_certificate /management.crt;" in default_block
         assert "ssl_certificate_key /management.key;" in default_block
+        assert "location @atlaso_management_bad_gateway {" in default_block
     for hostname, certificate in (("ca.example.test", "/ca.crt"), ("identity.example.test", "/oidc.crt")):
         service_block = next(block for block in config.split("\nserver {") if f"server_name {hostname};" in block)
         assert "default_server" not in service_block
