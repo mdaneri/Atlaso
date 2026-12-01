@@ -127,9 +127,10 @@ hosted workflow.
 
 ## Stage and publish a standard release
 
-Starting with `v0.9.506`, **Publish appliance release** builds the signed x86-64 UEFI installation ISO alongside the
-signed appliance software for each eligible main commit. Both asset sets go to the same hidden `vX.Y.Z` draft. The
-draft's workflow summary reports the full ISO SHA-256. Earlier published versions retain their software-only assets.
+**Publish appliance release** builds the signed x86-64 UEFI installation ISO and signed appliance software for
+each eligible main commit. The workflow stages both asset sets together and verifies them before publishing
+the `vX.Y.Z` GitHub prerelease. The workflow summary and release notes report the full ISO SHA-256.
+The verified public release advances `development`. Releases published before `v0.9.506` retain their software-only assets.
 
 Use the [native refresh workflow](installation-iso-refresh.md) to capture and review the Photon RPM closure, guest
 tools and PowerCLI. A compatible admitted capture is an approved Photon snapshot for protected release staging.
@@ -174,7 +175,7 @@ CI checks the manifest and archive digests, capture compatibility, retained Phot
 transactions, PowerCLI lock, pinned Photon source, snapshot age, and free space. Drift results are diagnostic and do
 not replace package authentication or complete-transaction checks. An expired, incompatible, withdrawn, or incomplete
 snapshot leaves the version unpublished. Once compatible inputs are fixed, dispatch the workflow from `main` with the
-full release commit to retry staging and acceptance.
+full release commit to retry publication.
 
 Audit an approved archive separately on a host with RPM tools. Use the original archive SHA-256 and the exact
 release checkout to review. The command compares selected RPMs with current Photon metadata and reports published
@@ -189,35 +190,28 @@ Review advisories independently of staging. If an advisory or signing-trust chan
 protected capture pins until a replacement is approved. Review pending drafts built from a withdrawn snapshot before
 retrying release publication. The signed installation artifact index records the snapshot digest.
 
-The combined draft stays hidden until a maintainer approves the exact ISO after testing it outside GitHub Actions.
+Only versions `1.0.0` and later can advance `stable`. A maintainer tests the exact signed ISO outside GitHub Actions
+and records disconnected UEFI installation and representative physical results.
 
-1. Download the draft's installation assets. Follow [Verify a release](#verify-a-release) to authenticate the
-   index and reconstruct the ISO. Match its SHA-256 to the staging summary.
+1. Download the prerelease installation assets. Follow [Verify a release](#verify-a-release) to authenticate the
+   index and reconstruct the ISO. Match its SHA-256 to the release notes.
 2. On authorized infrastructure, use the [receipt-bound VMware test path](#development-only-vmware-test-image)
    or an equivalent disconnected UEFI fixture. Install to a 64 GiB target, verify that a separate 4 GiB disk
    is unchanged, and boot without the installation media. Check that `atlaso.service` and `atlaso-worker.service`
-   are active and the installed Atlaso version and source commit match the draft. For `v0.9.523` and later, verify
+   are active and the installed Atlaso version and source commit match the prerelease. For `v0.9.523` and later, verify
    IPv4 and IPv6 loopback ping and traceroute and `localhost` resolution as the Atlaso service account.
-3. A repository maintainer posts the results and full ISO SHA-256 in an Atlaso issue or pull request comment. Include
-   a line reading `Disconnected UEFI installation acceptance: PASS`.
-4. Dispatch **Publish appliance release** from `main`. Set `release_sha` to the full source commit,
-   `validated_iso_sha256` to the tested digest, and `installation_acceptance_evidence` to the comment URL.
-   The job verifies the maintainer roles, comment, digest and complete signed assets, publishes the same draft as a
-   prerelease, and verifies the public assets before advancing `development`. Leave both approval fields blank to
-   stage or verify a draft.
-
-Only versions `1.0.0` and later can advance `stable`. Record disconnected UEFI installation, boot without media,
-Appliance Update and rollback persistence, unselected-disk preservation and representative physical hardware results
-for the exact signed ISO.
-A maintainer posts those results and the full ISO SHA-256 in an issue or PR comment with a separate line reading
-`Representative physical acceptance: PASS`. Dispatch **Promote appliance release** from `main` with `stable`, the
-version without its `v` prefix and the comment URL as `physical_acceptance_evidence`. The workflow revalidates the
-signed ISO and evidence, advances and verifies the signed stable channel, then marks the same GitHub release stable.
-GitHub Latest advances only when that version is the highest stable software release.
+3. Verify Appliance Update and rollback persistence, and record representative physical hardware results for the
+   same ISO. A repository maintainer posts the results and full ISO SHA-256 in one Atlaso issue or pull request
+   comment. Include `Disconnected UEFI installation acceptance: PASS` and
+   `Representative physical acceptance: PASS` on separate lines.
+4. Dispatch **Promote appliance release** from `main` with `stable`, the version without its `v` prefix, and the
+   comment URL as `physical_acceptance_evidence`. The workflow verifies the complete signed ISO and evidence,
+   advances and verifies the stable channel, and marks the same GitHub release stable. GitHub Latest advances
+   only when that version is the highest stable software release.
 
 Keep any partial or conflicting draft for maintainer reconciliation. Compare its asset names, sizes, and digests with
 the original successful build evidence before correcting the draft. A complete verified draft can be reused without a
-rebuild. Any rebuilt image requires new exact-media acceptance before publication.
+rebuild. Any rebuilt image requires new exact-media acceptance before stable promotion.
 
 ## Prepare inputs for a standalone prerelease
 
