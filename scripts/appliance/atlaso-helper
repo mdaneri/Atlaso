@@ -15087,9 +15087,12 @@ def _route_domain_rule_row(row: dict, family: int) -> dict:
         row: One numeric iproute2 rule record inside an owned priority window.
         family: Address family supplied by the fixed observation command.
     """
-    if set(row) - {"priority", "src", "srclen", "table", "protocol", "iif", "action"}:
-        raise ValueError("unrecognized routing-domain rule selector")
     priority = row.get("priority")
+    unknown_fields = row.keys() - {"priority", "src", "srclen", "table", "protocol", "iif", "action"}
+    # iproute2 annotates guards staged before link creation or left after link removal.
+    if unknown_fields and not (priority == LAB_ROUTE_GUARD_PRIORITY
+                               and unknown_fields == {"iif_detached"} and row["iif_detached"] is None):
+        raise ValueError("unrecognized routing-domain rule selector")
     if type(priority) is not int:
         raise ValueError("invalid routing-domain rule priority")
     if priority == LAB_ROUTE_GUARD_PRIORITY:

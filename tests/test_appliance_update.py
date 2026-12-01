@@ -5484,7 +5484,15 @@ def test_helper_photon_check_distinguishes_empty_candidates_and_failures(
     helper = load_helper_module()
 
     def fake_photon_command(_payload, _credentials, command, *, success_codes, **_kwargs):
-        """Return successful metadata refresh and the candidate evidence under test."""
+        """Return successful metadata refresh and the candidate evidence under test.
+
+        Args:
+            _payload: Unused appliance update request.
+            _credentials: Unused repository credentials.
+            command: TDNF command and arguments.
+            success_codes: Exit codes accepted for the simulated command.
+            **_kwargs: Unused options forwarded by the command runner.
+        """
         if command[1:] == ["makecache"]:
             return {"returncode": 0, "success": True, "stdout": ""}
         assert command[1:] == ["--json", "check-update"]
