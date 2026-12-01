@@ -1,0 +1,361 @@
+"""Run the canonical Photon Packer template on an owned Linux Workstation runner."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+from scripts.prepare_virtualization_source import verify_directory
+from scripts.virtualization.workstation_credentials import (
+    BuildPasswords,
+    CredentialError,
+    load_build_passwords,
+)
+from scripts.virtualization.workstation_release import COMMIT, RELEASE_TAG, TRUST_KEY
+
+PHOTON_ISO_URL = "https://packages.broadcom.com/photon/5.0/GA/iso/photon-5.0-dde71ec57.x86_64.iso"
+PHOTON_ISO_HASH = (
+    "6a7a258399a258da742032987c043ab25503698d35edafaf1ae000f12127da1a161d"
+    "8b84caa17fd8f23d129e81e1faa7ab087c20ab9229772a643f8f9475305f"
+)
+BUILDER_ROOT = Path("/srv/atlaso-build")
+GIB = 1024**3
+TOOL_ROOT = Path(__file__).resolve().parents[2]
+TEMPLATE_PATH = "image/vmware-workstation/atlaso-photon.pkr.hcl"
+
+
+class WorkstationBuildError(RuntimeError):
+    """A sanitized build error safe to display to a workflow operator."""
+
+
+class WorkstationProcessError(WorkstationBuildError):
+    """An owned process could not be proven stopped."""
+
+
+def _private_directory(path: Path) -> Path:
+    """Require a real, runner-owned directory under the configured build root."""
+    if not path.is_absolute() or path.resolve(strict=True) != path:
+        raise WorkstationBuildError("The Workstation build directory must be an absolute ordinary path.")
+    meta = path.stat()
+    if BUILDER_ROOT not in path.parents or meta.st_uid != os.getuid() or stat.S_IMODE(meta.st_mode) != 0o700:
+        raise WorkstationBuildError("Use the runner's private directory beneath /srv/atlaso-build.")
+    return path
+
+
+def _hash(path: Path, algorithm: str) -> str:
+    """Hash an ordinary build input."""
+    if path.is_symlink() or not path.is_file():
+        raise WorkstationBuildError("One required Workstation build input is unavailable.")
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, algorithm).hexdigest()
+
+
+def _new_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write one invocation-owned file without following or overwriting an existing path."""
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(payload, stream)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _group_alive(pid: int) -> bool:
+    """Check whether the exact process group still exists."""
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _terminate_group(process: subprocess.Popen[bytes]) -> None:
+    """Terminate the exact process session and verify that it released its children."""
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        if not _group_alive(process.pid):
+            return
+        try:
+            os.killpg(process.pid, sig)
+        except ProcessLookupError:
+            return
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            process.poll()
+            if not _group_alive(process.pid):
+                return
+            time.sleep(0.1)
+    raise WorkstationProcessError("An owned native process is still present. Preserve the owned build directory.")
+
+
+def _run(
+    command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None
+) -> None:
+    """Bound a native command without copying its potentially sensitive output to Actions."""
+    print(stage, flush=True)
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        env=env,
+        start_new_session=True,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ) as process:
+        try:
+            code = process.wait(timeout=seconds)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            _terminate_group(process)
+            raise WorkstationBuildError(f"{stage} stopped before completion.") from None
+        if _group_alive(process.pid):
+            _terminate_group(process)
+            raise WorkstationBuildError(f"{stage} left unexpected child processes.")
+        if code:
+            raise WorkstationBuildError(f"{stage} failed (exit {code}).")
+
+
+def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
+    """Render the Photon installer contract for the two canonical SCSI payload disks."""
+    login = base64.b64encode(f"atlaso-build:{passwords.root}\n".encode("ascii")).decode("ascii")
+    return {
+        "hostname": "atlaso",
+        "password": {"crypted": False, "text": passwords.root},
+        "disk": "$ATLASO_PHOTON_INSTALL_DISK",
+        "partitions": [
+            {"mountpoint": "/", "size": 0, "filesystem": "ext4"},
+            {"mountpoint": "/boot", "size": 256, "filesystem": "ext4"},
+            {"size": 1024, "filesystem": "swap"},
+        ],
+        "bootmode": "efi",
+        "packagelist_file": "packages_minimal.json",
+        "additional_packages": [
+            "openssh-server", "sudo", "curl", "rsync", "tar", "gzip", "shadow",
+            "python3", "python3-pip", "python3-devel", "python3-virtualenv", "systemd",
+        ],
+        "linux_flavor": "linux",
+        "network": {"type": "dhcp"},
+        "preinstall": [
+            "#!/bin/sh",
+            "set -eu",
+            'matches="$(find /dev/disk/by-path -maxdepth 1 -type l -name \'*-scsi-0:0:0:0\' -print)"',
+            'test "$(printf \'%s\\n\' "$matches" | awk \'NF { n++ } END { print n + 0 }\')" -eq 1',
+            'export ATLASO_PHOTON_INSTALL_DISK="$matches"',
+        ],
+        "postinstall": [
+            "#!/bin/sh",
+            "useradd -m -G sudo -s /bin/bash atlaso-build",
+            f"printf '%s' '{login}' | base64 -d | chpasswd",
+            "systemctl disable sshd.socket",
+            "systemctl enable sshd.service",
+            "echo 'atlaso-build ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/90-atlaso-build",
+            "chmod 0440 /etc/sudoers.d/90-atlaso-build",
+        ],
+    }
+
+
+def _prepare_iso(state: Path, private: Path, passwords: BuildPasswords) -> Path:
+    """Verify the pinned Photon boot ISO and use the existing kickstart remasterer."""
+    original = state / "photon.iso"
+    _run(
+        [
+            "curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
+            "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "420",
+            "--output", str(original), PHOTON_ISO_URL,
+        ],
+        "Fetch the pinned Photon ISO", 430, cwd=state,
+    )
+    if _hash(original, "sha512") != PHOTON_ISO_HASH:
+        raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
+    kickstart = private / "photon-ks.json"
+    _new_json(kickstart, _kickstart(passwords))
+    prepared = private / "unattended.iso"
+    with prepared.open("xb"):
+        pass
+    _run(
+        [
+            sys.executable, "-B", str(TOOL_ROOT / "scripts/interop/create_photon_kickstart_iso.py"),
+            "--source-iso", str(original), "--kickstart", str(kickstart), "--output", str(prepared),
+        ],
+        "Prepare the unattended VMware boot media", 240, cwd=private,
+    )
+    kickstart.unlink()
+    return prepared
+
+
+def _running_vms() -> list[Path]:
+    """Read the native Workstation inventory without displaying unrelated VM names."""
+    result = subprocess.check_output(["vmrun", "-T", "ws", "list"], stderr=subprocess.DEVNULL, text=True, timeout=30)
+    header, *entries = result.splitlines()
+    if header != f"Total running VMs: {len(entries)}" or not all(Path(item).is_absolute() for item in entries):
+        raise WorkstationBuildError("The VMware inventory response was incomplete.")
+    return [Path(entry) for entry in entries]
+
+
+def _prove_stopped(vmx: Path) -> None:
+    """Prove that the exact source VM is off and has no retained VMware locks."""
+    if any(path.resolve() == vmx for path in _running_vms()):
+        raise WorkstationBuildError("The owned Workstation template is still running.")
+    if vmx.is_symlink() or not vmx.is_file() or any(vmx.parent.glob("*.lck")):
+        raise WorkstationBuildError("The Workstation template or its completion locks failed verification.")
+
+
+
+def _inventory(root: Path) -> dict[str, str | int]:
+    """Compute the canonical path, length, and hash inventory of the release snapshot."""
+    records = []
+    for path in root.rglob("*"):
+        if path.is_symlink():
+            raise WorkstationBuildError("The selected source contains an unexpected symbolic link.")
+        if not path.is_dir():
+            records.append(f"{path.relative_to(root).as_posix()}\t{path.stat().st_size}\t{_hash(path, 'sha256')}\n")
+    if not records:
+        raise WorkstationBuildError("The release snapshot did not contain provisioning files.")
+    digest = hashlib.sha256("".join(sorted(records)).encode()).hexdigest()
+    return {"schema_version": 1, "file_count": len(records), "sha256": digest}
+
+
+def _write_provenance(vmx: Path, software: dict, snapshot: dict, run_id: int) -> None:
+    """Record the checked source and template bytes in the canonical schema."""
+    layout = subprocess.check_output(
+        [
+            "pwsh", "-NoProfile", "-File", str(TOOL_ROOT / "scripts/windows/vmware/read-linux-template-payload.ps1"),
+            "-VmxPath", str(vmx),
+        ],
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=300,
+    )
+    _prove_stopped(vmx)
+    _new_json(vmx.with_suffix(".provenance.json"), {
+        "schema_version": 3,
+        "source_commit": software["source_commit"],
+        "tracked_source_dirty": False,
+        "source_snapshot": snapshot,
+        "template_contract": {"schema_version": 1, "state": "uninitialized", "software_source": software},
+        "builder_identity": {
+            "schema_version": 1,
+            "kind": "release",
+            "name": vmx.stem,
+            "repository": "",
+            "pull_request_number": 0,
+            "source_branch": "",
+            "source_commit": software["source_commit"],
+            "collision_suffix": "",
+            "release_version": software["version"],
+            "workflow_run_id": run_id,
+        },
+        "vmx": {"name": vmx.name, "bytes": vmx.stat().st_size, "sha256": _hash(vmx, "sha256")},
+        "payload_disks": json.loads(layout),
+    })
+def build(state: Path, run_id: int) -> Path:
+    """Build a fresh, powered-off Workstation template from an admitted signed release."""
+    state = _private_directory(state)
+    if run_id <= 0 or shutil.disk_usage(state).free < 140 * GIB:
+        raise WorkstationBuildError("An Actions run identity and at least 140 GiB of free build space are required.")
+    admitted = json.loads((state / "admitted.json").read_text(encoding="utf-8"))
+    version = admitted["version"]
+    commit = admitted["source_commit"]
+    if RELEASE_TAG.fullmatch(f"v{version}") is None or COMMIT.fullmatch(commit) is None:
+        raise WorkstationBuildError("The staged release identity is invalid.")
+    software = verify_directory(state / "software", TOOL_ROOT / TRUST_KEY, version, commit)
+    if software != admitted:
+        raise WorkstationBuildError("The staged software differs from the admitted signed release.")
+    snapshot = _inventory(state / "source")
+    passwords = load_build_passwords()
+    name = f"Atlaso-Release-v{version.replace('.', '-')}-{commit[:12]}-Photon-Builder-VMware-run-{run_id}"
+    target = state / name
+    if target.exists() or target.is_symlink():
+        raise WorkstationBuildError("The Workstation builder target already exists.")
+    vmx = target / f"{name}.vmx"
+    _new_json(state / "build-intent.json", {"run_id": run_id, "vmx": str(vmx), "commit": commit})
+    private = state / "private"
+    private.mkdir(mode=0o700)
+    private_identity = private.stat()
+    termination_unproven = False
+    try:
+        prepared = _prepare_iso(state, private, passwords)
+        variables = private / "build.pkrvars.json"
+        _new_json(variables, {
+            "vm_name": name,
+            "output_directory": str(target),
+            "virtualization_source_directory": str(state / "software"),
+            "software_manifest_sha256": software["release_manifest_sha256"],
+            "software_source_commit": commit,
+            "source_root": str(state / "source"),
+            "vmnet_name": "nat",
+            "service_vmnet_name": "VMnet1",
+            "headless": True,
+            "iso_url": str(prepared),
+            "iso_checksum": f"sha512:{_hash(prepared, 'sha512')}",
+            "iso_contains_kickstart": True,
+            "ssh_password": passwords.root,
+            "bootstrap_admin_password": passwords.admin,
+            "builder_static_ip": "",
+            "builder_static_netmask": "",
+            "builder_static_gateway": "",
+            "dry_run_system_adapters": False,
+        })
+        del passwords
+        for directory in ("plugins", "cache", "tmp"):
+            (private / directory).mkdir(mode=0o700)
+        settings = {name: value for name, value in os.environ.items() if not name.startswith(("PACKER_", "PKR_VAR_"))}
+        settings.update({
+            "PACKER_PLUGIN_PATH": str(private / "plugins"),
+            "PACKER_CACHE_DIR": str(private / "cache"),
+            "TMPDIR": str(private / "tmp"),
+            "CHECKPOINT_DISABLE": "1",
+        })
+        template = str(state / "source" / TEMPLATE_PATH)
+        _run(["packer", "init", template], "Initialize the pinned VMware plugin", 180, cwd=private, env=settings)
+        _run(
+            [sys.executable, "-B", str(TOOL_ROOT / "scripts/check_packer_plugins.py"), "--packer", "packer", template],
+            "Verify the resolved VMware plugin", 45, cwd=private, env=settings,
+        )
+        for operation, seconds in (("validate", 120), ("build", 7200)):
+            _run(
+                ["packer", operation, f"-var-file={variables}", template],
+                f"Packer {operation}", seconds, cwd=private, env=settings,
+            )
+        _prove_stopped(vmx)
+    except WorkstationProcessError:
+        termination_unproven = True
+        raise
+    finally:
+        # Leave exact recovery state if Workstation or an owned Packer process has not released the guest.
+        if not termination_unproven and all(path.resolve() != vmx for path in _running_vms()):
+            observed = private.lstat()
+            if (observed.st_dev, observed.st_ino) != (private_identity.st_dev, private_identity.st_ino):
+                raise WorkstationBuildError("The Packer temporary directory changed identity.")
+            shutil.rmtree(private)
+    if _inventory(state / "source") != snapshot:
+        raise WorkstationBuildError("The provisioner source changed during the Workstation build.")
+    _write_provenance(vmx, software, snapshot, run_id)
+    return vmx
+
+
+def main() -> int:
+    """Run the headless Linux image construction phase from the protected workflow."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", type=Path, required=True)
+    parser.add_argument("--run-id", type=int, required=True)
+    args = parser.parse_args()
+    os.umask(0o077)
+    try:
+        build(args.state, args.run_id)
+    except (CredentialError, WorkstationBuildError) as error:
+        parser.exit(1, f"{error}\n")
+    print("The fresh Workstation template is powered off.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -518,3 +518,14 @@ def test_local_ova_refuses_case_alias_before_extraction(tmp_path: Path) -> None:
             expected_sha256=hashlib.sha256(ova_path.read_bytes()).hexdigest(),
         )
     assert not list(output.iterdir())
+
+def test_flat_ovf_package_uses_the_same_manifest_and_payload_contract(tmp_path: Path) -> None:
+    """Verify the five-file OVF artifact and refuse any changed payload."""
+    for file, content in _members().items():
+        (tmp_path / file).write_bytes(content)
+    result = validator.validate_ovf_package(tmp_path)
+    assert result["source_commit"] == "a" * 40
+    assert result["manifest_sha256"] == hashlib.sha256((tmp_path / "atlaso.mf").read_bytes()).hexdigest()
+    (tmp_path / "system.vmdk").write_bytes(b"corrupt")
+    with pytest.raises(validator.OvaValidationError, match="manifest verification failed"):
+        validator.validate_ovf_package(tmp_path)

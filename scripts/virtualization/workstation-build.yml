@@ -1,0 +1,127 @@
+name: Build VMware OVF
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Published Atlaso software release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: atlaso-linux-workstation
+  cancel-in-progress: false
+
+jobs:
+  wheelhouse:
+    if: github.repository == 'mdaneri/atlaso-vmware-build' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.18'
+      - name: Download the hash-locked Linux SDK wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          stage="$RUNNER_TEMP/atlaso-sdk-wheelhouse"
+          mkdir "$stage"
+          curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' \
+            --connect-timeout 10 --max-time 30 --output "$stage/sdk.lock" \
+            https://raw.githubusercontent.com/mdaneri/Atlaso/f35512bb53dd1874c62b24aa2093d19f69d4f2de/requirements-onepassword-deploy.lock
+          printf '%s  %s\n' a2ce037781a59fde7e087a04e0a342f5c1660d01d788f8ac8b33fa3b2ef6baf0 "$stage/sdk.lock" | sha256sum -c -
+          python -m pip download --only-binary :all: --require-hashes -r "$stage/sdk.lock" --dest "$stage"
+          printf '%s\n' 'pip==26.3 --hash=sha256:6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c --hash=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13' > "$stage/pip.lock"
+          python -m pip download --only-binary :all: --require-hashes -r "$stage/pip.lock" --dest "$stage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: atlaso-sdk-wheelhouse
+          path: ${{ runner.temp }}/atlaso-sdk-wheelhouse
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: wheelhouse
+    if: github.repository == 'mdaneri/atlaso-vmware-build' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, X64, atlaso-vmware-workstation]
+    environment: vmware-build
+    timeout-minutes: 180
+    steps:
+      - name: Select the reviewed build tools and create owned state
+        id: state
+        shell: bash
+        env:
+          TOOLS_COMMIT: ${{ vars.ATLASO_WORKSTATION_TOOLS_COMMIT }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(id -un)" = builder
+          [[ "$TOOLS_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_RUN_ID" =~ ^[1-9][0-9]*$ && "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          base=/srv/atlaso-build
+          test "$(realpath -- "$base")" = "$base"
+          test "$(stat -c '%U %a' "$base")" = 'builder 700'
+          stem="vmware-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          receipt="$base/.$stem"
+          (set -o noclobber; printf '%s\n' "$GITHUB_REPOSITORY $GITHUB_RUN_ID $GITHUB_RUN_ATTEMPT $TOOLS_COMMIT" > "$receipt.intent")
+          root="$(mktemp -d "$base/$stem.XXXXXXXX")"
+          (set -o noclobber; stat --printf '%d %i %n\n' "$root" > "$receipt.created")
+          mkdir -m 700 "$root/state"
+          git -c core.hooksPath=/dev/null clone --no-checkout --single-branch --branch main --filter=blob:none \
+            https://github.com/mdaneri/Atlaso.git "$root/tools"
+          git -C "$root/tools" merge-base --is-ancestor "$TOOLS_COMMIT" refs/remotes/origin/main
+          git -C "$root/tools" -c core.hooksPath=/dev/null checkout --detach "$TOOLS_COMMIT"
+          printf 'root=%s\n' "$root" >> "$GITHUB_OUTPUT"
+      - name: Download the verified Linux wheelhouse
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: atlaso-sdk-wheelhouse
+          path: ${{ runner.temp }}/atlaso-sdk-wheelhouse
+      - name: Set up the Linux 1Password SDK runtime
+        env:
+          PIP_NO_INDEX: '1'
+          PIP_FIND_LINKS: ${{ runner.temp }}/atlaso-sdk-wheelhouse
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13.18'
+      - name: Install the hash-locked VMware build runtime
+        shell: bash
+        working-directory: ${{ steps.state.outputs.root }}/tools
+        run: >-
+          python -m pip install --no-index --find-links "$RUNNER_TEMP/atlaso-sdk-wheelhouse"
+          --only-binary :all: --require-hashes -r requirements-onepassword-deploy.lock
+      - name: Verify the selected signed Atlaso release
+        shell: bash
+        working-directory: ${{ steps.state.outputs.root }}/tools
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          ROOT: ${{ steps.state.outputs.root }}
+        run: python -B -m scripts.virtualization.workstation_release --tag "$RELEASE_TAG" --state "$ROOT/state"
+      - name: Build the fresh VMware Workstation template
+        shell: bash
+        working-directory: ${{ steps.state.outputs.root }}/tools
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          ATLASO_ONEPASSWORD_ENVIRONMENT_ID: ${{ secrets.ATLASO_ONEPASSWORD_ENVIRONMENT_ID }}
+          ROOT: ${{ steps.state.outputs.root }}
+        run: python -B -m scripts.virtualization.workstation_image --state "$ROOT/state" --run-id "$GITHUB_RUN_ID"
+      - name: Export and boot-smoke the VMware OVF
+        id: ovf
+        shell: bash
+        working-directory: ${{ steps.state.outputs.root }}/tools
+        env:
+          ROOT: ${{ steps.state.outputs.root }}
+        run: python -B -m scripts.virtualization.workstation_export --state "$ROOT/state" --run-id "$GITHUB_RUN_ID"
+      - name: Upload the complete VMware OVF package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: VMware-OVF-${{ inputs.release_tag }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.ovf.outputs.package }}/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14

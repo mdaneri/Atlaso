@@ -449,17 +449,20 @@ def validate_local_ova(
     return {**result, "kind": "atlaso-validated-local-ova", "archive_bytes": expected_size}
 
 
-def _validate_extracted(
-    ova_path: Path, extraction_directory: Path, names: list[str], *, archive_sha256: str | None = None,
-) -> dict[str, Any]:
-    """Check the common OVA member, manifest, topology, and provenance contract.
+def validate_ovf_package(directory: Path) -> dict[str, Any]:
+    """Validate the five ordinary files in a deployable VMware OVF package."""
+    if directory.is_symlink() or not directory.is_dir():
+        raise OvaValidationError("OVF package must be an ordinary directory.")
+    files = list(directory.iterdir())
+    if any(path.is_symlink() or not path.is_file() for path in files):
+        raise OvaValidationError("OVF package members must be ordinary files.")
+    result = _validate_package(directory, [path.name for path in files])
+    result["manifest_sha256"] = _sha256(directory / result["manifest"])
+    return result
 
-    Args:
-        ova_path: Source OVA path.
-        extraction_directory: Directory containing the exact extracted members.
-        names: Names of those members.
-        archive_sha256: Previously verified digest under a retained read pin.
-    """
+
+def _validate_package(extraction_directory: Path, names: list[str]) -> dict[str, Any]:
+    """Validate OVF, manifest, disks, and provenance with or without an OVA container."""
     ovf_names = [name for name in names if name.lower().endswith(".ovf")]
     manifest_names = [name for name in names if name.lower().endswith(".mf")]
     vmdk_names = [name for name in names if name.lower().endswith(".vmdk")]
@@ -485,10 +488,6 @@ def _validate_extracted(
         extraction_directory,
     )
     return {
-        "schema_version": 1,
-        "kind": "atlaso-validated-ova",
-        "ova": ova_path.name,
-        "ova_sha256": archive_sha256 if archive_sha256 is not None else _sha256(ova_path),
         "ovf": ovf_names[0],
         "manifest": manifest_names[0],
         "provenance": provenance_names[0],
@@ -496,6 +495,27 @@ def _validate_extracted(
         "source_commit": provenance["source_commit"],
         "machine": EXPECTED_MACHINE,
         "payloads": provenance["payloads"],
+    }
+
+
+def _validate_extracted(
+    ova_path: Path, extraction_directory: Path, names: list[str], *, archive_sha256: str | None = None,
+) -> dict[str, Any]:
+    """Check the common OVA member, manifest, topology, and provenance contract.
+
+    Args:
+        ova_path: Source OVA path.
+        extraction_directory: Directory containing the exact extracted members.
+        names: Names of those members.
+        archive_sha256: Previously verified digest under a retained read pin.
+    """
+    package = _validate_package(extraction_directory, names)
+    return {
+        "schema_version": 1,
+        "kind": "atlaso-validated-ova",
+        "ova": ova_path.name,
+        "ova_sha256": archive_sha256 if archive_sha256 is not None else _sha256(ova_path),
+        **package,
     }
 
 
