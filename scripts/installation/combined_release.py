@@ -354,14 +354,13 @@ def stage(repo: str, tag: str, commit: str, directory: Path, scratch: Path) -> s
     return iso
 
 
-def verify_acceptance(repo: str, evidence: str, iso: str, *, physical: bool = False) -> None:
-    """Require a maintainer comment that records acceptance of the exact ISO.
+def verify_stable_acceptance(repo: str, evidence: str, iso: str) -> None:
+    """Require a maintainer comment recording both acceptance checks for stable.
 
     Args:
         repo: GitHub repository in owner/name form.
         evidence: GitHub issue or pull request comment URL recording media acceptance.
         iso: Verified SHA-256 of the complete installer ISO.
-        physical: Select representative physical acceptance for stable promotion.
     """
     match = re.fullmatch(
         rf"https://github\.com/{re.escape(repo)}/(issues|pull)/([1-9][0-9]*)(?:#issuecomment-([1-9][0-9]*))?",
@@ -372,14 +371,8 @@ def verify_acceptance(repo: str, evidence: str, iso: str, *, physical: bool = Fa
             "approval must reference acceptance evidence on a repository issue or pull request"
         )
     _, number, comment = match.groups()
-    acceptance_kind = "physical" if physical else "disconnected UEFI"
-    marker = (
-        "Representative physical acceptance: PASS"
-        if physical
-        else "Disconnected UEFI installation acceptance: PASS"
-    )
     if not comment:
-        raise ValueError(f"publication requires an explicit {acceptance_kind} acceptance comment")
+        raise ValueError("stable promotion requires an explicit acceptance comment")
     record = json.loads(
         run(["gh", "api", f"repos/{repo}/issues/comments/{comment}"]).stdout
     )
@@ -390,8 +383,13 @@ def verify_acceptance(repo: str, evidence: str, iso: str, *, physical: bool = Fa
     body = record.get("body") or ""
     if not re.search(rf"(?<![0-9a-fA-F]){iso}(?![0-9a-fA-F])", body):
         raise ValueError("acceptance evidence does not identify the approved SHA-256")
-    if not re.search(rf"^{re.escape(marker)}\s*$", body, re.M):
-        raise ValueError(f"publication requires an explicit {acceptance_kind} acceptance comment")
+    markers = (
+        "Disconnected UEFI installation acceptance: PASS",
+        "Representative physical acceptance: PASS",
+    )
+    for marker in markers:
+        if not re.search(rf"^{re.escape(marker)}[ \t]*\r?$", body, re.M):
+            raise ValueError(f"stable promotion requires the acceptance line {marker!r}")
     login = record["user"]["login"]
     if not re.fullmatch(r"[A-Za-z0-9-]+", login):
         raise ValueError("acceptance author is not a GitHub user")
@@ -409,10 +407,8 @@ def publish(
     release: dict,
     records: dict,
     iso: str | None,
-    approved: str,
-    evidence: str,
 ) -> None:
-    """Publish an approved draft once and verify that GitHub serves the same assets.
+    """Publish a verified draft once and confirm that GitHub serves the same assets.
 
     Args:
         repo: GitHub repository in owner/name form.
@@ -421,16 +417,10 @@ def publish(
         release: GitHub's metadata for the selected release.
         records: Expected GitHub asset IDs, sizes, and digests by filename.
         iso: Verified SHA-256 of the complete installer ISO.
-        approved: Full ISO SHA-256 supplied in the maintainer dispatch.
-        evidence: Same-repository comment URL with the exact ISO acceptance.
     """
-    if iso is not None:
-        if (tag, commit) == EXISTING_INSTALLER and iso != EXISTING_INSTALLER_SHA256:
-            raise ValueError("v0.9.516 must retain the original signed ISO SHA-256")
-        if not SHA256.fullmatch(approved) or iso != approved:
-            raise ValueError("approval must match the verified ISO SHA-256")
-        verify_acceptance(repo, evidence, iso)
-    elif approved or evidence or release["draft"] or release["prerelease"]:
+    if (tag, commit) == EXISTING_INSTALLER and iso != EXISTING_INSTALLER_SHA256:
+        raise ValueError("v0.9.516 must retain the original signed ISO SHA-256")
+    if iso is None and (release["draft"] or release["prerelease"]):
         raise ValueError("only an existing stable software-only release may be recovered")
 
     require_tag(tag, commit)
@@ -447,8 +437,7 @@ def publish(
         if version_key(tag) < FIRST_PRERELEASE_VERSION and (tag, commit) != EXISTING_INSTALLER:
             raise ValueError("this historical installer cannot be newly published")
         body = (current["body"] or "") + (
-            f"\n\nValidated installer SHA-256: `{iso}`\n\n"
-            f"Installation acceptance evidence: {evidence}\n"
+            f"\n\nSigned installer SHA-256: `{iso}`\n"
         )
         request = json.dumps(
             {"draft": False, "prerelease": True, "make_latest": "false", "body": body}
@@ -551,6 +540,8 @@ def main() -> None:
         return
     if args.assets is None or args.scratch is None:
         parser.error("assets and scratch paths are required")
+    if args.operation == "publish" and args.wheel is None:
+        parser.error("publication requires the admitted application wheel")
     if args.operation == "stage":
         iso = stage(repo, args.tag, args.commit, args.assets, args.scratch)
     else:
@@ -563,18 +554,9 @@ def main() -> None:
             repo, args.tag, args.commit, release, args.assets, args.scratch, args.wheel
         )
         if args.operation == "publish":
-            publish(
-                repo,
-                args.tag,
-                args.commit,
-                release,
-                records,
-                iso,
-                os.getenv("VALIDATED_ISO_SHA256", ""),
-                os.getenv("INSTALLATION_ACCEPTANCE_EVIDENCE", ""),
-            )
+            publish(repo, args.tag, args.commit, release, records, iso)
         if args.operation == "physical" and iso is not None:
-            verify_acceptance(repo, os.getenv("INSTALLATION_ACCEPTANCE_EVIDENCE", ""), iso, physical=True)
+            verify_stable_acceptance(repo, os.getenv("INSTALLATION_ACCEPTANCE_EVIDENCE", ""), iso)
             if args.release_fingerprint is not None:
                 live = get_release(repo, args.tag)
                 require_tag(args.tag, args.commit)

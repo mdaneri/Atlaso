@@ -682,12 +682,12 @@ preserved with their affected subsystem below. Keep new requirements at their to
   signed update
   lineage at `v0.9.18`; do not publish or consume a retired-product bridge. Preserve tag/release commit and asset-byte
   idempotency checks. A rerun after tag/release publication must verify the existing asset bytes before retrying channel
-  advancement. Starting with v0.9.506, the protected workflow builds the signed offline ISO and stages it with
-  the exact software bundle in one hidden draft. Revalidate the pinned native capture, RPMs and PowerCLI before
-  signing the installer. A maintainer dispatch approves the exact ISO checksum and records acceptance evidence.
-  Only the verified public release may advance development. Keep ISO assembly outside the shared Pages lock,
-  authenticate the current pointer under the lock, and prevent older approvals from replacing a newer Latest
-  software release or moving development backward. Retain exact successful-main SHA recovery and byte-idempotency.
+  advancement. The protected workflow builds the signed offline ISO and stages it with the exact software bundle.
+  Revalidate the pinned native capture, RPMs and PowerCLI before signing the installer. Publish the verified
+  assets as a public GitHub prerelease before advancing development. Stable promotion requires maintainer evidence
+  of disconnected UEFI installation and physical acceptance for the exact signed ISO. Keep ISO assembly outside
+  the shared Pages lock, authenticate the current pointer under the lock, and prevent retries from moving
+  development backward. Retain exact successful-main SHA recovery and byte-idempotency.
 - Virtualization publication is separate. A clean Windows workstation consumes the exact signed `vX.Y.Z` bundle,
   installs its exact application wheel and complete hash-verified offline CPython 3.14 wheelhouse during template
   construction without rebuilding them. Preserve installed VMware Tools, both verified offline QEMU/Hyper-V RPM
