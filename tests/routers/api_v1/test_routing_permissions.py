@@ -193,7 +193,14 @@ def test_generated_routing_permissions_are_read_only(client):
     ("route", "route", "automatic deny"),
 ])
 def test_role_defaults_project_to_both_directions(client, source_role, destination_role, default):
-    """Expose each new default and keep gateway Allow directional."""
+    """Expose each new default and keep gateway Allow directional.
+
+    Args:
+        client: Isolated Atlaso HTTP client.
+        source_role: Role assigned to the ingress interface.
+        destination_role: Role assigned to the egress VLAN.
+        default: Expected automatic policy for both directions of the pair.
+    """
     from atlaso.app.database import SessionLocal
     from atlaso.app.models import PhysicalInterface, VlanInterface
     from atlaso.app.services.routes_wan import save_routes_wan_settings

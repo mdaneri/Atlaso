@@ -513,12 +513,23 @@ def routing_firewall_targets(interfaces: list[PhysicalInterface], vlans: list[Vl
 
 
 def automatic_routing_allowed(source: dict, destination: dict) -> bool:
-    """Allow automatic forwarding only between distinct Access targets."""
+    """Allow automatic forwarding only between distinct Access targets.
+
+    Args:
+        source: Ingress target with its interface name and role.
+        destination: Egress target with its interface name and role.
+    """
     return source["name"] != destination["name"] and source["role"] == destination["role"] == "access"
 
 
 def routing_permission_destinations(source: dict, destination: dict, networks: list[str]) -> list[str]:
-    """Match routed destinations when a path needs explicit gateway admission."""
+    """Match routed destinations when a path needs explicit gateway admission.
+
+    Args:
+        source: Ingress target with its interface name and role.
+        destination: Egress target with its interface name and role.
+        networks: Configured destination CIDRs for the selected address families.
+    """
     if source["name"] == destination["name"] or "route" in {source["role"], destination["role"]}:
         return ["0.0.0.0/0" if ip_network(network).version == 4 else "::/0" for network in networks]
     return networks
@@ -1095,7 +1106,13 @@ def render_nftables_config(
 def _render_route_boundary(
     rules: list[FirewallRule], allow_established: bool, source_groups_by_id: dict[str, dict],
 ) -> list[str]:
-    """Require Route permission before general forward-chain rules can accept traffic."""
+    """Require Route permission before general forward-chain rules can accept traffic.
+
+    Args:
+        rules: Generated Route guards and explicit allowances.
+        allow_established: Whether to admit tracked replies for permitted flows.
+        source_groups_by_id: Configured firewall source groups indexed by ID.
+    """
     lines = ["  chain route_boundary {"]
     for rule in rules:
         if rule.routing_policy_phase != "route-allow":
