@@ -4689,9 +4689,10 @@ root. Receipt resource ownership and source/task identity before creating dispos
 <a href="../../contribute/completed-task-cleanup/">completed-task cleanup policy</a>. Keep release signing inside the protected
 hosted workflow.</p>
 <h2 id="stage-and-publish-a-standard-release">Stage and publish a standard release<a class="headerlink" href="#stage-and-publish-a-standard-release" title="Permanent link">&para;</a></h2>
-<p>Starting with <code>v0.9.506</code>, <strong>Publish appliance release</strong> builds the signed x86-64 UEFI installation ISO alongside the
-signed appliance software for each eligible main commit. Both asset sets go to the same hidden <code>vX.Y.Z</code> draft. The
-draft's workflow summary reports the full ISO SHA-256. Earlier published versions retain their software-only assets.</p>
+<p><strong>Publish appliance release</strong> builds the signed x86-64 UEFI installation ISO and signed appliance software for
+each eligible main commit. The workflow stages both asset sets together and verifies them before publishing
+the <code>vX.Y.Z</code> GitHub prerelease. The workflow summary and release notes report the full ISO SHA-256.
+The verified public release advances <code>development</code>. Releases published before <code>v0.9.506</code> retain their software-only assets.</p>
 <p>Use the <a href="../installation-iso-refresh/">native refresh workflow</a> to capture and review the Photon RPM closure, guest
 tools and PowerCLI. A compatible admitted capture is an approved Photon snapshot for protected release staging.
 Its private, digest-pinned GHCR archive retains the authenticated Photon 5.0 repository metadata used for admission,
@@ -4727,7 +4728,7 @@ CI checks the manifest and archive digests, capture compatibility, retained Phot
 transactions, PowerCLI lock, pinned Photon source, snapshot age, and free space. Drift results are diagnostic and do
 not replace package authentication or complete-transaction checks. An expired, incompatible, withdrawn, or incomplete
 snapshot leaves the version unpublished. Once compatible inputs are fixed, dispatch the workflow from <code>main</code> with the
-full release commit to retry staging and acceptance.</p>
+full release commit to retry publication.</p>
 <p>Audit an approved archive separately on a host with RPM tools. Use the original archive SHA-256 and the exact
 release checkout to review. The command compares selected RPMs with current Photon metadata and reports published
 Photon security advisories that specify a newer package for an installed name and architecture.</p>
@@ -4737,34 +4738,28 @@ Photon security advisories that specify a newer package for an installed name an
 <p>Review advisories independently of staging. If an advisory or signing-trust change requires withdrawal, remove the
 protected capture pins until a replacement is approved. Review pending drafts built from a withdrawn snapshot before
 retrying release publication. The signed installation artifact index records the snapshot digest.</p>
-<p>The combined draft stays hidden until a maintainer approves the exact ISO after testing it outside GitHub Actions.</p>
+<p>Only versions <code>1.0.0</code> and later can advance <code>stable</code>. A maintainer tests the exact signed ISO outside GitHub Actions
+and records disconnected UEFI installation and representative physical results.</p>
 <ol>
-<li>Download the draft's installation assets. Follow <a href="#verify-a-release">Verify a release</a> to authenticate the
-   index and reconstruct the ISO. Match its SHA-256 to the staging summary.</li>
+<li>Download the prerelease installation assets. Follow <a href="#verify-a-release">Verify a release</a> to authenticate the
+   index and reconstruct the ISO. Match its SHA-256 to the release notes.</li>
 <li>On authorized infrastructure, use the <a href="#development-only-vmware-test-image">receipt-bound VMware test path</a>
    or an equivalent disconnected UEFI fixture. Install to a 64 GiB target, verify that a separate 4 GiB disk
    is unchanged, and boot without the installation media. Check that <code>atlaso.service</code> and <code>atlaso-worker.service</code>
-   are active and the installed Atlaso version and source commit match the draft. For <code>v0.9.523</code> and later, verify
+   are active and the installed Atlaso version and source commit match the prerelease. For <code>v0.9.523</code> and later, verify
    IPv4 and IPv6 loopback ping and traceroute and <code>localhost</code> resolution as the Atlaso service account.</li>
-<li>A repository maintainer posts the results and full ISO SHA-256 in an Atlaso issue or pull request comment. Include
-   a line reading <code>Disconnected UEFI installation acceptance: PASS</code>.</li>
-<li>Dispatch <strong>Publish appliance release</strong> from <code>main</code>. Set <code>release_sha</code> to the full source commit,
-   <code>validated_iso_sha256</code> to the tested digest, and <code>installation_acceptance_evidence</code> to the comment URL.
-   The job verifies the maintainer roles, comment, digest and complete signed assets, publishes the same draft as a
-   prerelease, and verifies the public assets before advancing <code>development</code>. Leave both approval fields blank to
-   stage or verify a draft.</li>
+<li>Verify Appliance Update and rollback persistence, and record representative physical hardware results for the
+   same ISO. A repository maintainer posts the results and full ISO SHA-256 in one Atlaso issue or pull request
+   comment. Include <code>Disconnected UEFI installation acceptance: PASS</code> and
+   <code>Representative physical acceptance: PASS</code> on separate lines.</li>
+<li>Dispatch <strong>Promote appliance release</strong> from <code>main</code> with <code>stable</code>, the version without its <code>v</code> prefix, and the
+   comment URL as <code>physical_acceptance_evidence</code>. The workflow verifies the complete signed ISO and evidence,
+   advances and verifies the stable channel, and marks the same GitHub release stable. GitHub Latest advances
+   only when that version is the highest stable software release.</li>
 </ol>
-<p>Only versions <code>1.0.0</code> and later can advance <code>stable</code>. Record disconnected UEFI installation, boot without media,
-Appliance Update and rollback persistence, unselected-disk preservation and representative physical hardware results
-for the exact signed ISO.
-A maintainer posts those results and the full ISO SHA-256 in an issue or PR comment with a separate line reading
-<code>Representative physical acceptance: PASS</code>. Dispatch <strong>Promote appliance release</strong> from <code>main</code> with <code>stable</code>, the
-version without its <code>v</code> prefix and the comment URL as <code>physical_acceptance_evidence</code>. The workflow revalidates the
-signed ISO and evidence, advances and verifies the signed stable channel, then marks the same GitHub release stable.
-GitHub Latest advances only when that version is the highest stable software release.</p>
 <p>Keep any partial or conflicting draft for maintainer reconciliation. Compare its asset names, sizes, and digests with
 the original successful build evidence before correcting the draft. A complete verified draft can be reused without a
-rebuild. Any rebuilt image requires new exact-media acceptance before publication.</p>
+rebuild. Any rebuilt image requires new exact-media acceptance before stable promotion.</p>
 <h2 id="prepare-inputs-for-a-standalone-prerelease">Prepare inputs for a standalone prerelease<a class="headerlink" href="#prepare-inputs-for-a-standalone-prerelease" title="Permanent link">&para;</a></h2>
 <p>Use the full source commit and exact software version being prepared. Select an absent destination for each newly
 created output. Begin from authorized builder preparation state and capture the resolved, signed Photon RPM closure
