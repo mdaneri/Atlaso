@@ -63,14 +63,11 @@ Each successful automatic-main wheel handoff starts the separately protected **P
 The workflow requires the retained matching artifact, validates its GitHub run identities and
 embedded build metadata, fails closed on collisions, and records that identity inside the signed appliance bundle. It
 does not rebuild or substitute the application wheel. It retains the exact CPython 3.14 wheelhouse, signing,
-immutable-tag/Release, Pages serialization, and live-verification gates. Starting with `v0.9.506`, each software
-release automatically stages its signed installation ISO and software bundle in one hidden GitHub Release draft.
-A maintainer tests the exact signed ISO on authorized infrastructure and records disconnected UEFI installation,
-installed version and source, service readiness, media-free boot and unselected disk preservation. The protected
-publisher requires a maintainer dispatch with the ISO SHA-256 and a matching same-repository acceptance comment
-from a current maintainer. It revalidates the signed draft and publishes it as a GitHub prerelease before advancing
-`development`. Version `0.9.x` remains the prerelease line. A separate maintainer dispatch allows a
-`1.x` or later release to advance `stable` only after representative physical acceptance of that exact ISO. See the
+immutable-tag/Release, Pages serialization, and live-verification gates. The workflow stages the signed installation
+ISO and software bundle together, verifies the uploaded assets and original wheel, and automatically publishes them
+as a public GitHub prerelease. It verifies the public release before advancing `development`. Version `0.9.x`
+remains the prerelease line. A separate maintainer dispatch allows a `1.x` or later release to advance `stable`
+only after disconnected UEFI installation and representative physical acceptance of the exact signed ISO. See the
 [ISO release procedure](../reference/installation-iso.md#stage-and-publish-a-standard-release). Manual
 dispatch with the exact full SHA of a successful `main` push CI run remains available for idempotent recovery. After
 the 90-day retention window, manually dispatch **Replay Python wheel** from `main` with the exact commit plus its
@@ -82,9 +79,9 @@ not implicitly advance an older release; use the exact-SHA software-release disp
 public release already exists, the workflow verifies and reuses its signed assets only after the replay wheel matches
 the bundled wheel byte for byte, preserving the original signed provenance for channel recovery.
 
-Installation acceptance runs outside the publishing workflow. Keep release-signing material and GitHub credentials
-out of the guest. The protected publication job authenticates the complete signed assets and verifies the
-maintainer's approval before publishing the combined draft.
+Installation acceptance runs outside GitHub Actions. Keep release-signing material and GitHub credentials out of the
+guest. The protected stable promotion workflow authenticates the complete signed assets and verifies the maintainer's
+acceptance evidence against the exact ISO SHA-256.
 
 The protected appliance release workflow consumes an approved Photon snapshot from its private, digest-pinned
 installation capture archive. The archive binds retained Photon 5.0 repository metadata, including the exact
@@ -113,9 +110,9 @@ packages, and missing license or source information still stop publication.
 
 Continue synchronized patch increments on the `0.9.x` prerelease line. The existing signed `v0.9.516` draft remains
 eligible for recovery at its original commit and version. Beginning with `v0.9.517`, eligible software builds follow
-automatic draft staging. Once maintainers choose to begin the stable release line, use
-`python scripts/version.py bump --version 1.0.0` in a separate PR. Builds on that line still pass VM acceptance before
-prerelease publication. Stable promotion follows separate physical acceptance.
+automatic prerelease publication under the current workflow. Once maintainers choose to begin the stable release line,
+use `python scripts/version.py bump --version 1.0.0` in a separate PR. Builds on that line reach `development`
+as prereleases and require disconnected installation and physical acceptance before stable promotion.
 
 OVA and Hyper-V images use the separate manual lifecycle documented in the
 [virtualization artifact guide](../reference/virtualization-artifacts.md). A maintainer workstation creates and
