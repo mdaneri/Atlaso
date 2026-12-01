@@ -146,17 +146,16 @@ def test_partial_draft_stops_before_downloading_or_replacing_assets(
         ("v0.9.516", COMMIT, False),
     ],
 )
-def test_publication_requires_exact_vm_receipt_and_preserves_latest(
-    tmp_path, monkeypatch, tag, commit, allowed
+def test_publication_requires_exact_iso_approval_and_preserves_latest(
+    monkeypatch, tag, commit, allowed
 ):
     """Publish the tested draft as a prerelease, without advancing Latest.
 
     Args:
-        tmp_path: Directory for synthetic VM acceptance receipts.
         monkeypatch: Fixture for replacing GitHub calls with in-memory state.
         tag: Software release tag under test.
         commit: Source revision associated with the candidate.
-        allowed: Whether a matching receipt permits this release to publish.
+        allowed: Whether matching approval permits this release to publish.
     """
     iso = (
         combined_release.EXISTING_INSTALLER_SHA256
@@ -183,41 +182,41 @@ def test_publication_requires_exact_vm_receipt_and_preserves_latest(
             update = json.loads(kwargs["input_text"])
             requests.append(update)
             state.update(update)
-        return subprocess.CompletedProcess(command, 0, json.dumps(state), "")
+        if command[-1].endswith("/permission"):
+            result = {"role_name": "maintain"}
+        elif "/issues/comments/" in command[-1]:
+            result = {
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/542",
+                "body": f"Disconnected UEFI installation acceptance: PASS\n\nISO SHA-256 `{iso}`",
+                "user": {"login": "atlaso-maintainer"},
+            }
+        else:
+            result = state
+        return subprocess.CompletedProcess(command, 0, json.dumps(result), "")
 
     monkeypatch.setattr(combined_release, "run", gh)
     monkeypatch.setattr(combined_release, "require_tag", lambda *args: None)
     monkeypatch.setattr(combined_release, "get_release", lambda *args: dict(state))
     monkeypatch.setattr(combined_release, "asset_records", lambda *args: {})
-    receipt = tmp_path / "receipt.json"
-    outcome = {
-        "schema": 1,
-        "version": tag[1:],
-        "commit": commit,
-        "iso_sha256": iso,
-        "checks": combined_release.VM_CHECKS,
-    }
-    for invalid in ({"iso_sha256": "f" * 64}, {"commit": "c" * 40}, {"checks": []}):
-        receipt.write_text(json.dumps(outcome | invalid), encoding="utf-8")
-        with pytest.raises(ValueError, match="receipt differs"):
-            combined_release.publish(REPO, tag, commit, dict(state), {}, iso, receipt, "123", "1")
-    with pytest.raises(ValueError, match="requires exact ISO VM acceptance"):
-        combined_release.publish(REPO, tag, commit, dict(state), {}, iso, None, "123", "1")
+    for invalid_digest in ("", "f" * 64):
+        with pytest.raises(ValueError, match="approval must match the verified ISO"):
+            combined_release.publish(REPO, tag, commit, dict(state), {}, iso, invalid_digest, EVIDENCE)
+    with pytest.raises(ValueError, match="must reference acceptance evidence"):
+        combined_release.publish(REPO, tag, commit, dict(state), {}, iso, iso, "")
     assert not requests
-    receipt.write_text(json.dumps(outcome), encoding="utf-8")
     if (tag, commit) == combined_release.EXISTING_INSTALLER:
         with pytest.raises(ValueError, match="original signed ISO"):
-            combined_release.publish(REPO, tag, commit, dict(state), {}, "f" * 64, receipt, "123", "1")
+            combined_release.publish(REPO, tag, commit, dict(state), {}, "f" * 64, iso, EVIDENCE)
     if not allowed:
         with pytest.raises(ValueError, match="historical installer cannot be newly published"):
-            combined_release.publish(REPO, tag, commit, dict(state), {}, iso, receipt, "123", "1")
+            combined_release.publish(REPO, tag, commit, dict(state), {}, iso, iso, EVIDENCE)
         assert not requests
         return
-    combined_release.publish(REPO, tag, commit, dict(state), {}, iso, receipt, "123", "1")
+    combined_release.publish(REPO, tag, commit, dict(state), {}, iso, iso, EVIDENCE)
     assert requests[0]["prerelease"] is True
     assert requests[0]["make_latest"] == "false"
-    assert f"https://github.com/{REPO}/actions/runs/123/attempts/1" in requests[0]["body"]
-    combined_release.publish(REPO, tag, commit, dict(state), {}, iso, receipt, "123", "2")
+    assert f"Installation acceptance evidence: {EVIDENCE}" in requests[0]["body"]
+    combined_release.publish(REPO, tag, commit, dict(state), {}, iso, iso, EVIDENCE)
     assert len(requests) == 1
 
 
@@ -337,16 +336,26 @@ def test_evidence_must_bind_the_approved_digest_and_comment_parent(monkeypatch):
         combined_release.verify_acceptance(REPO, EVIDENCE, "b" * 64)
 
 
-def test_physical_acceptance_requires_a_current_maintainer(monkeypatch):
-    """Verify the physical acceptance author still has maintainer privileges.
+@pytest.mark.parametrize(
+    ("physical", "marker", "acceptance_kind"),
+    [
+        (False, "Disconnected UEFI installation acceptance: PASS", "disconnected UEFI"),
+        (True, "Representative physical acceptance: PASS", "physical"),
+    ],
+)
+def test_acceptance_requires_a_current_maintainer(monkeypatch, physical, marker, acceptance_kind):
+    """Verify the acceptance author still has maintainer privileges.
 
     Args:
         monkeypatch: Fixture that replaces the GitHub API calls.
+        physical: Whether the evidence is for stable promotion.
+        marker: Expected acceptance declaration.
+        acceptance_kind: Label included in the rejection of missing declarations.
     """
     iso = "b" * 64
     record = {
         "issue_url": f"https://api.github.com/repos/{REPO}/issues/542",
-        "body": f"Representative physical acceptance: PASS\n\nISO SHA-256 `{iso}`",
+        "body": f"{marker}\n\nISO SHA-256 `{iso}`",
         "user": {"login": "atlaso-maintainer"},
     }
     permission = {"role_name": "write"}
@@ -362,12 +371,12 @@ def test_physical_acceptance_requires_a_current_maintainer(monkeypatch):
 
     monkeypatch.setattr(combined_release, "run", gh)
     with pytest.raises(ValueError, match="current Atlaso maintainer"):
-        combined_release.verify_acceptance(REPO, EVIDENCE, iso, physical=True)
+        combined_release.verify_acceptance(REPO, EVIDENCE, iso, physical=physical)
     permission["role_name"] = "maintain"
-    combined_release.verify_acceptance(REPO, EVIDENCE, iso, physical=True)
+    combined_release.verify_acceptance(REPO, EVIDENCE, iso, physical=physical)
     record["body"] = f"VM acceptance passed for `{iso}`"
-    with pytest.raises(ValueError, match="explicit physical acceptance"):
-        combined_release.verify_acceptance(REPO, EVIDENCE, iso, physical=True)
+    with pytest.raises(ValueError, match=f"explicit {acceptance_kind} acceptance"):
+        combined_release.verify_acceptance(REPO, EVIDENCE, iso, physical=physical)
 
 
 def test_portable_capture_fingerprint_preserves_existing_native_receipt_contract(

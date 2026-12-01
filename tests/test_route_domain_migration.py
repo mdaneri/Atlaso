@@ -569,10 +569,33 @@ def test_ingress_guards_round_trip_distinct_interfaces_at_shared_priority(helper
     assert all(command[6:] == ["unreachable", "priority", "2100", "protocol", "2"] for command in commands)
 
 
+def test_staged_vlan_ingress_guards_allow_migration_and_rollback(helper, monkeypatch):
+    """Detached guard metadata must not prevent source migration or guarded rollback.
+
+    Args:
+        helper: Loaded appliance helper with isolated test dependencies.
+        monkeypatch: Pytest fixture replacing native routing observations.
+    """
+    guard = {"priority": 2100, "src": "all", "iif": "eth1", "protocol": "2", "action": "7"}
+    native_rules(helper, monkeypatch, [guard], [guard])
+    previous = helper._snapshot_route_domain_rules()
+    staged = {**guard, "iif": "eth1.1250", "iif_detached": None}
+    commands = native_rules(helper, monkeypatch, [guard, staged], [guard, staged])
+    monkeypatch.setattr(helper, "_run_with_input", lambda *_: pytest.fail("No legacy prefix rules exist"))
+
+    helper._retire_legacy_source_rules()
+    assert commands == []
+    helper._restore_route_domain_rules(previous)
+    assert commands == [["ip", f"-{family}", "rule", "del", "iif", "eth1.1250",
+                         "unreachable", "priority", "2100", "protocol", "2"] for family in (4, 6)]
+
+
 @pytest.mark.parametrize("override", [
     {"iif": "lo"}, {"iif": ""}, {"src": "192.0.2.0/24"}, {"table": 200},
     {"action": "blackhole"}, {"action": 7}, {"protocol": 0}, {"protocol": True},
-    {"fwmark": "0x1"}, {"srclen": True}, {"srclen": 24},
+    {"fwmark": "0x1"}, {"srclen": True}, {"srclen": 24}, {"iif_detached": True},
+    {"iif_detached": None, "fwmark": "0x1"}, {"iif_detached": None, "iif": ""},
+    {"iif_detached": None, "priority": 2000, "table": "200", "action": "to_tbl"},
 ])
 def test_foreign_terminal_priority_is_never_adopted_or_deleted(helper, monkeypatch, override):
     """Only exact protocol2 interface terminal guards belong to Atlaso at2100.
