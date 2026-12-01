@@ -1460,6 +1460,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#recover-a-management-502" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recover a management 502
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#isolate-or-restore-appliance-services" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4383,6 +4394,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#recover-a-management-502" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Recover a management 502
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#isolate-or-restore-appliance-services" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4789,6 +4811,14 @@ HTTPS mode requires the HTTP redirect and HTTPS
 HTTP <code>/openapi.json</code>.</p>
 <p>It never falls back to unvalidated host commands. A validation, bootstrap, firewall, nginx, service, or readiness
 failure names the failing layer on the console and leaves unapplied desired state pending for review in the web UI.</p>
+<h2 id="recover-a-management-502">Recover a management 502<a class="headerlink" href="#recover-a-management-502" title="Permanent link">&para;</a></h2>
+<p>The branded fallback is available after Atlaso generates the management listener configuration. Existing appliances
+pick it up the next time the relevant <a href="../appliance-apply/">Appliance Apply</a> operation regenerates the listener.</p>
+<p>An Atlaso-branded <strong>502 Bad Gateway</strong> page means nginx answered the browser but could not reach the Atlaso management
+service. Wait briefly and reload the management page. If the error persists, use the local console to inspect the
+displayed service exceptions and follow <a href="#verify-recovery">Verify recovery</a> after service access returns. For an
+intentional Appliance Update, follow its separate <a href="../appliance-update/#update-only-browser-surface">update status page</a>,
+which reports progress with HTTP 503.</p>
 <h2 id="isolate-or-restore-appliance-services">Isolate or restore appliance services<a class="headerlink" href="#isolate-or-restore-appliance-services" title="Permanent link">&para;</a></h2>
 <p>Use <strong>Disable all appliance services</strong> when troubleshooting requires maintenance isolation. Atlaso records the current
 enabled and active state, stops the application services, and preserves the console, management networking, resolver,
