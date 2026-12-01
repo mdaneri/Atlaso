@@ -112,7 +112,7 @@ def produce(state: Path, run_id: int) -> Path:
     if RELEASE_TAG.fullmatch(f"v{version}") is None:
         raise WorkstationBuildError("The export release version is invalid.")
     name = f"atlaso-v{version}"
-    output = TOOL_ROOT / "image/vmware-workstation/ovf" / f"{name}-{run_id}"
+    output = state / f"{name}-ovf"
     if output.exists() or output.is_symlink():
         raise WorkstationBuildError("The OVF output directory already exists.")
     _run(
