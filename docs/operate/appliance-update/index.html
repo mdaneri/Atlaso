@@ -5142,6 +5142,9 @@ still-gated candidate worker without requiring that service to be active prematu
 after the new worker publishes the exact committed job, version, release-root, current-boot, PID, and process-start
 identity. Persistent startup evidence from an earlier boot or an earlier process is never accepted.</p>
 <h2 id="photon-os-boundary">Photon OS boundary<a class="headerlink" href="#photon-os-boundary" title="Permanent link">&para;</a></h2>
+<p>Photon OS checks use TDNF's structured package list. Atlaso shows available updates when TDNF returns its default
+success code (<code>0</code>) or the update-available code (<code>100</code>) enabled by <code>dnf_check_update_compat=1</code>. Run <strong>Check for updates</strong>
+to refresh the Photon OS result.</p>
 <p>Manual and scheduled Photon checks/installations remain available. Before mutation, the helper records an inspection of
 the proposed tdnf transaction and queries all repository candidates with the Photon-supported <code>tdnf repoquery python3</code>
 interface, then deterministically selects the highest advertised minor ABI. It fails closed if that ABI is not listed in
