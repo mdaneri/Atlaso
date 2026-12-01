@@ -5176,12 +5176,17 @@ Route interface. Atlaso does not infer source NAT for it.</p>
 <p>If you first need to convert a dedicated management interface to Access with <strong>Management UI</strong>, keep Routing off and
 complete that protected Network handoff before enabling Routing. Then review the lab default and permission and apply
 <strong>Routing &amp; WAN</strong> and <strong>Firewall</strong> together. The management conversion cannot be combined with enabling forwarding.</p>
-<p>For example, with an Access interface at <code>192.168.1.254/24</code> and an upstream router at <code>192.168.1.1</code>, add or review an
-IPv4 <strong>Default route</strong> through gateway <code>192.168.1.1</code> on that same interface. Then add an IPv4 <strong>Allow</strong> Routing
-Permission with the interface selected for both endpoints. Configure a client on that subnet to use
-<code>192.168.1.254</code> as its default gateway. The upstream router must have a return path to the client subnet; in this
-same-subnet example it can reply directly, so source NAT is not required. Atlaso's own successful internet access does
-not prove that forwarded client traffic has a route or permission.</p>
+<p>For example, with an Access interface at <code>192.168.1.254/24</code> and an upstream router at <code>192.168.1.1</code>:</p>
+<ol>
+<li>Add or review an enabled IPv4 <strong>Default route</strong> through <code>192.168.1.1</code> on that same interface.</li>
+<li>In the default route's row menu, choose <strong>Allow clients through this gateway</strong>. The Routing Permission wizard
+   selects IPv4 <strong>Allow</strong> with the same interface at both ends. Review the source prefix, <code>192.168.1.0/24</code> in this
+   example, before saving. Review any existing permission for that path in <strong>Routing Permissions</strong>.</li>
+<li>After saving the new permission, review the <strong>Routing &amp; WAN</strong> and <strong>Firewall</strong> changes in <strong>Appliance Apply</strong>.
+   Submit the reviewed plan, including its required dependencies.</li>
+<li>Configure a client on that subnet to use <code>192.168.1.254</code> as its default gateway and verify external connectivity
+   from that client. The upstream router can reply directly to the client on this shared subnet.</li>
+</ol>
 <p>Generated Firewall names for route-role permissions and management isolation use exact, case-sensitive interface
 identities and direction. Punctuation or case differences between interfaces remain distinct, and regenerating the
 same topology retains the same names. These rules continue to cover each shared IPv4 and IPv6 network family.</p>
