@@ -1,6 +1,6 @@
 [project]
 name = "atlaso"
-version = "0.9.545"
+version = "0.9.547"
 description = "Atlaso supports POC, lab, and test environments by simplifying deployment, maintenance, and validation."
 readme = "README.md"
 license = "MIT"
@@ -33,6 +33,7 @@ atlaso-diagnostics = "atlaso.diagnostics:main"
 
 [project.optional-dependencies]
 dev = [
+  "anyio>=4.15.0",  # pytest 9.2-compatible plugin.
   "httpx>=0.28.1",
   "httpx2>=2.16.2",
   "markdown==3.11.3",
@@ -43,6 +44,7 @@ dev = [
   "pytest>=9.2.0",
   "pytest-asyncio>=1.5.0",
   "setuptools>=84.1.0",
+  "starlette>=1.7.0",  # TestClient uses the current AnyIO API.
   'tzdata ; sys_platform == "win32"',
   'uvloop==0.23.0 ; sys_platform != "win32" and sys_platform != "cygwin" and platform_python_implementation != "PyPy"',
 ]
@@ -62,6 +64,7 @@ artifacts = [
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+asyncio_default_fixture_loop_scope = "fixture-scope"
 filterwarnings = [
   "error::DeprecationWarning",
   "error::PendingDeprecationWarning",
