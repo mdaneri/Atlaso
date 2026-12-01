@@ -733,6 +733,7 @@ def install_publication_mocks(
         fail_first_chunk: Whether the first public chunk write raises an error.
     """
     monkeypatch.setattr(channel.sys, "platform", "linux")
+    monkeypatch.setattr(channel, "os", SimpleNamespace(**vars(channel.os)))
     monkeypatch.setattr(channel.os, "O_DIRECTORY", getattr(channel.os, "O_DIRECTORY", 0), raising=False)
     monkeypatch.setattr(channel.os, "O_NOFOLLOW", getattr(channel.os, "O_NOFOLLOW", 0), raising=False)
 

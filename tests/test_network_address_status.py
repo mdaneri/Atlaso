@@ -894,6 +894,7 @@ def test_network_transaction_excludes_a_live_helper(tmp_path, monkeypatch):
         value = original_fstat(descriptor)
         return SimpleNamespace(st_uid=0, st_mode=value.st_mode, st_nlink=value.st_nlink)
 
+    monkeypatch.setattr(helper, "os", SimpleNamespace(**vars(helper.os)))
     monkeypatch.setattr(helper.os, "fstat", root_metadata)
     with helper._network_transaction_lock():
         with pytest.raises(ValueError, match="live helper"):

@@ -266,7 +266,6 @@ def create_app() -> FastAPI:
             "descriptions and schemas below to inspect or change Atlaso state. Browser UI routes and service "
             "protocol endpoints remain documented in their operator guides and are intentionally excluded here."
         ),
-        openapi_version="3.1.0",
         openapi_tags=OPENAPI_TAGS,
         docs_url="/api/docs",
         redoc_url="/api/redoc",
