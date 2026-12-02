@@ -92,11 +92,13 @@ run_tdnf() {
       -- \
       tdnf -c "$ATLASO_INSTALLATION_MEDIA/tdnf.conf" -y "$@"
   else
+    # The historical aggregate can advertise newer packages at URLs it does
+    # not serve. Use the signed updates channel for online provisioning.
     python3 "$TDNF_PROGRESS_RUNNER" \
       --label "$label" \
       --cache-dir /var/cache/tdnf \
       -- \
-      tdnf -y "$@"
+      tdnf -y --disablerepo=photon "$@"
   fi
 }
 

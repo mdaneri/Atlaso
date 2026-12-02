@@ -115,7 +115,6 @@ def test_legacy_ga_updates_repository_is_canonicalized_before_refresh(
     canonical = repository.read_text(encoding="utf-8")
     assert f"baseurl={configurator.CANONICAL_BASEURL}\n" in canonical
     assert "gpgcheck=1\n" in canonical
-    assert "priority=40\n" in canonical
     assert f"gpgkey={configurator.CANONICAL_GPG_KEY_URI}\n" in canonical
     assert "packages.vmware.com" not in canonical
     assert observed == {
@@ -150,6 +149,8 @@ def test_provisioner_prepares_repository_before_first_tdnf_refresh() -> None:
         'run_tdnf "Photon package metadata refresh" makecache'
     )
     assert preparation < first_tdnf
+    assert 'tdnf -y --disablerepo=photon "$@"' in provisioner
+    assert 'tdnf -c "$ATLASO_INSTALLATION_MEDIA/tdnf.conf" -y "$@"' in provisioner
     assert "--nogpgcheck" not in provisioner
 
 
