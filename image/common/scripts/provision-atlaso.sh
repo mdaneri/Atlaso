@@ -1219,6 +1219,10 @@ cat >/etc/ssh/sshd_config.d/atlaso-root-login.conf <<'EOF'
 PermitRootLogin no
 EOF
 chmod 0644 /etc/ssh/sshd_config.d/atlaso-root-login.conf
+# OpenSSH uses the first value it reads. Load the managed policy before the
+# stock Photon PermitRootLogin directive so VMware first boot can honor its setting.
+sed -i -E '/^[[:space:]]*Include[[:space:]]+\/etc\/ssh\/sshd_config\.d\/\*\.conf[[:space:]]*$/d' /etc/ssh/sshd_config
+sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
 # The first-boot RPM closure is a root-only trust boundary. Apply ordinary
 # Atlaso state ownership without ever traversing or relabeling that subtree.
 find "$ATLASO_STATE" -path "$GUEST_AGENT_STAGING" -prune -o -exec chown atlaso:atlaso {} +

@@ -749,6 +749,10 @@ def routing_wan_ssh(
                     time.sleep(0.02)
     except TimeoutError:
         evidence.update(returncode=124, stderr="Routing/WAN SSH command timed out.")
+    except paramiko.BadHostKeyException:
+        evidence["stderr"] = "Routing/WAN SSH host key did not match the owned VM."
+    except paramiko.AuthenticationException:
+        evidence["stderr"] = "Routing/WAN SSH rejected the protected credential after host verification."
     except (OSError, ValueError, paramiko.SSHException):
         evidence["stderr"] = "Routing/WAN SSH failed before a verified command result."
     evidence["stdout"] = redact_text(stdout.decode("utf-8", errors="replace"), secrets)
