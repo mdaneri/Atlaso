@@ -423,7 +423,8 @@ If you first need to convert a dedicated management interface to Access with **M
 complete that protected Network handoff before enabling Routing. Then review the lab default and permission and apply
 **Routing & WAN** and **Firewall** together. The management conversion cannot be combined with enabling forwarding.
 
-For example, with an Access interface at `192.168.1.254/24` and an upstream router at `192.168.1.1`:
+For clients sharing an Access interface with their upstream router, use the same-interface gateway shortcut. This
+example uses `192.168.1.254/24` for Atlaso and `192.168.1.1` for the upstream router.
 
 1. Add or review an enabled IPv4 **Default route** through `192.168.1.1` on that same interface.
 2. In the default route's row menu, choose **Allow clients through this gateway**. The Routing Permission wizard
@@ -434,9 +435,8 @@ For example, with an Access interface at `192.168.1.254/24` and an upstream rout
 4. Configure a client on that subnet to use `192.168.1.254` as its default gateway and verify external connectivity
    from that client. The upstream router can reply directly to the client on this shared subnet.
 
-Generated Firewall names for route-role permissions and management isolation use exact, case-sensitive interface
-identities and direction. Punctuation or case differences between interfaces remain distinct, and regenerating the
-same topology retains the same names. These rules continue to cover each shared IPv4 and IPv6 network family.
+Generated Firewall names use exact, case-sensitive interface identities and direction. Punctuation or case
+differences between interfaces remain distinct, and regenerating the same topology retains the same names.
 
 Saved permission changes are desired state. Review pending and applied state in the global Appliance Apply view, then
 submit both **Routing & WAN** (`wan`) and **Firewall** together. With Routing disabled, permissions remain saved but
