@@ -137,6 +137,7 @@ def test_static_analysis_configuration_is_pinned_and_scoped() -> None:
         "warn_unused_configs": True,
         "follow_imports": "silent",
         "files": [
+            "atlaso/appliance_status_pages.py",
             "atlaso/app/services/vault_service_types.py",
             "atlaso/app/services/vcf_service_storage.py",
             "atlaso/app/services/appliance_hardware.py",
