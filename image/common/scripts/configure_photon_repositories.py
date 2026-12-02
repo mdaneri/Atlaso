@@ -204,6 +204,9 @@ def _canonical_repository_text() -> str:
         f"gpgkey={CANONICAL_GPG_KEY_URI}\n"
         "gpgcheck=1\n"
         "enabled=1\n"
+        # The aggregate Photon catalog can list updated RPMs it does not serve.
+        # Prefer the signed updates repository to the stock priority of 50.
+        "priority=40\n"
         "skip_if_unavailable=1\n"
     )
 

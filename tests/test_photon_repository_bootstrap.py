@@ -115,6 +115,7 @@ def test_legacy_ga_updates_repository_is_canonicalized_before_refresh(
     canonical = repository.read_text(encoding="utf-8")
     assert f"baseurl={configurator.CANONICAL_BASEURL}\n" in canonical
     assert "gpgcheck=1\n" in canonical
+    assert "priority=40\n" in canonical
     assert f"gpgkey={configurator.CANONICAL_GPG_KEY_URI}\n" in canonical
     assert "packages.vmware.com" not in canonical
     assert observed == {

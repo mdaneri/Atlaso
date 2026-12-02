@@ -92,15 +92,11 @@ run_tdnf() {
       -- \
       tdnf -c "$ATLASO_INSTALLATION_MEDIA/tdnf.conf" -y "$@"
   else
-    if [ "$label" = "Photon appliance package installation" ]; then
-      set -- --retry-package-404 -- tdnf -y "$@"
-    else
-      set -- -- tdnf -y "$@"
-    fi
     python3 "$TDNF_PROGRESS_RUNNER" \
       --label "$label" \
       --cache-dir /var/cache/tdnf \
-      "$@"
+      -- \
+      tdnf -y "$@"
   fi
 }
 

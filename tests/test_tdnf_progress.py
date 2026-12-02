@@ -6,59 +6,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
-
 from scripts import run_tdnf_with_progress as progress
 
 SCRIPT = Path("scripts/run_tdnf_with_progress.py").resolve()
-
-
-@pytest.mark.parametrize(
-    ("failure", "enabled", "retry_status", "expected_calls"),
-    [
-        ("Error: 404 when downloading https://example.test/dep.rpm.", True, 0, 4),
-        ("Error: 404 when downloading https://example.test/dep.rpm.", True, 86, 4),
-        ("Error: 404 when downloading https://example.test/dep.rpm.", False, 86, 1),
-        ("Error: invalid RPM signature", True, 86, 1),
-    ],
-)
-def test_online_rpm_404_refresh_retries_once(tmp_path, monkeypatch, failure, enabled, retry_status, expected_calls):
-    """Refresh only an opted-in RPM download failure and retain a failed second attempt.
-
-    Args:
-        tmp_path: Isolated repository-cache path.
-        monkeypatch: Substitute a transcript-producing package process.
-        failure: First package transaction failure message.
-        enabled: Whether metadata recovery was selected.
-        retry_status: Status of the second install or of the first failure without retry.
-        expected_calls: Number of package and metadata subprocesses.
-    """
-    install = ["tdnf", "-y", "install", "example"]
-    calls = []
-
-    def package_process(command, *, stdout, **_options):
-        """Emit synthetic TDNF output for the requested operation.
-
-        Args:
-            command: Requested package or metadata command.
-            stdout: Captured package transcript stream.
-            **_options: Remaining subprocess settings supplied by the wrapper.
-        """
-        calls.append(command)
-        status = (86 if len(calls) == 1 else retry_status) if command == install else 0
-        if status:
-            stdout.write(f"{failure}\n".encode())
-            stdout.flush()
-        return type("Process", (), {"wait": lambda _self, timeout: status})()
-
-    monkeypatch.setattr(progress.subprocess, "Popen", package_process)
-    assert progress.run(
-        install, label="install", cache_dir=tmp_path, heartbeat_seconds=0.1,
-        failure_tail_lines=10, retry_package_404=enabled,
-    ) == retry_status
-    assert len(calls) == expected_calls
-    if expected_calls == 4:
-        assert calls == [install, ["tdnf", "-y", "clean", "metadata"], ["tdnf", "-y", "makecache"], install]
 
 
 def run_progress_wrapper(
