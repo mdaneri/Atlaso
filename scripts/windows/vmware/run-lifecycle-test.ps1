@@ -2243,15 +2243,29 @@ Pinned public CA copied from the original routing lab appliance.
 function Test-ApplianceOpenApi {
     param([string]$Url, [string]$TrustedCaPath)
 
-    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
     if ($TrustedCaPath) {
-        if (-not $curl) { throw 'Pinned Routing/WAN HTTPS probing requires curl.exe.' }
-        $probeArguments = @('--cacert', $TrustedCaPath, '--proto', '=https', '--noproxy', '*',
-            '--connect-timeout', '5', '--max-time', '10', '--silent', '--output', 'NUL',
-            '--write-out', '%{http_code}', $Url)
-        $status = & $curl.Source @probeArguments
-        return $LASTEXITCODE -eq 0 -and $status -ceq '200'
+        # Use the same Python TLS trust model as the routing consumer. Windows
+        # curl can require a revocation endpoint for the lab's private CA.
+        $probe = @'
+import http.client
+import ssl
+import sys
+from contextlib import closing
+from urllib.parse import urlsplit
+
+target = urlsplit(sys.argv[1])
+if target.scheme != "https" or not target.hostname or target.username is not None:
+    raise SystemExit(1)
+with closing(http.client.HTTPSConnection(
+    target.hostname, target.port, timeout=10, context=ssl.create_default_context(cafile=sys.argv[2])
+)) as connection:
+    connection.request("GET", "/openapi.json")
+    raise SystemExit(connection.getresponse().status != 200)
+'@
+        & python -I -B -c $probe $Url $TrustedCaPath 2>$null
+        return $LASTEXITCODE -eq 0
     }
+    $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
     if ($curl) {
         & $curl.Source -k -f -sS $Url 2>$null | Out-Null
         return $LASTEXITCODE -eq 0
