@@ -196,25 +196,62 @@ def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
     }
 
 
+def _verify_photon_iso(path: Path) -> Path:
+    """Admit only the bytes of the exact upstream boot ISO."""
+    if _hash(path, "sha512") != PHOTON_ISO_HASH:
+        raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
+    return path
+
+
+def _photon_iso_cache() -> Path:
+    """Require a runner-owned directory for the shared public boot media."""
+    cache = BUILDER_ROOT / ".photon-iso-cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    info = cache.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise WorkstationBuildError("The Photon ISO cache must be an ordinary, runner-owned mode-0700 directory.")
+    return cache
+
+
+def _photon_iso(state: Path) -> Path:
+    """Read the verified runner cache or publish an exact download from this run."""
+    cache = _photon_iso_cache()
+    cached = cache / f"photon-{PHOTON_ISO_HASH}.iso"
+    if cached.exists() or cached.is_symlink():
+        print("Verify the cached Photon ISO", flush=True)
+        return _verify_photon_iso(cached)
+
+    original = state / "photon.iso"
+    with original.open("xb"):
+        pass
+    _run(
+        [
+            "curl", "--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
+            "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "1800",
+            "--output", str(original), PHOTON_ISO_URL,
+        ],
+        "Fetch the pinned Photon ISO", 1810, cwd=state,
+    )
+    _verify_photon_iso(original)
+    original.chmod(0o400)
+    try:
+        # One complete file wins publication. A competing entry is never replaced.
+        os.link(original, cached)
+    except FileExistsError:
+        _verify_photon_iso(cached)
+    original.unlink()
+    return cached
+
+
 def _prepare_iso(state: Path, private: Path, passwords: BuildPasswords) -> Path:
-    """Verify the pinned Photon boot ISO and use the existing kickstart remasterer.
+    """Use the verified Photon boot ISO to build run-private kickstart media.
 
     Args:
         state: Invocation-owned state directory.
         private: Directory for disposable installer media.
         passwords: Disposable credentials to embed in the installer.
     """
-    original = state / "photon.iso"
-    _run(
-        [
-            "curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
-            "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "420",
-            "--output", str(original), PHOTON_ISO_URL,
-        ],
-        "Fetch the pinned Photon ISO", 430, cwd=state,
-    )
-    if _hash(original, "sha512") != PHOTON_ISO_HASH:
-        raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
+    original = _photon_iso(state)
     kickstart = private / "photon-ks.json"
     _new_json(kickstart, _kickstart(passwords))
     prepared = private / "unattended.iso"
