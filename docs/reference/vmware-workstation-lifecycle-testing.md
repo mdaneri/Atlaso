@@ -736,7 +736,9 @@ management and unused-lab baseline through the ordinary audited Apply. An unknow
 restoration preserves the fixture for recovery. The mode then exercises DHCP/SLAAC overlap through the canonical
 lifecycle wrapper.
 The focused Routing/WAN run requires original ownership receipts, the separate protected root credential, and real Apply.
-It reads each VM's management address and Ed25519 host key through VMware guest operations on the original VMX.
+The two Alpine seeds install Python and VMware guest-operations support. Only their management adapters use DHCP during
+bootstrap.
+The runner reads each VM's management address and Ed25519 host key through VMware guest operations on the original VMX.
 It binds the addresses to the observed management adapters, verifies the appliance HTTPS certificate against the public
 CA copied from that appliance, and verifies all three SSH keys before the first Apply. Session renewal keeps the same CA.
 The run proves default blocking on a Route path, applies a directed Allow, checks forwarding, then removes the rule and
