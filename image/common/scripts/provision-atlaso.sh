@@ -42,6 +42,7 @@ BOOTSTRAP_SHELL="${ATLASO_BOOTSTRAP_ADMIN_SHELL:-/usr/bin/pwsh}"
 PIP_CACHE_DIR="/var/cache/atlaso-pip"
 TDNF_PROGRESS_RUNNER="$ATLASO_SRC/scripts/run_tdnf_with_progress.py"
 PHOTON_REPOSITORY_CONFIGURATOR="$ATLASO_SRC/image/common/scripts/configure_photon_repositories.py"
+PHOTON_BUILD_REPOSITORY_DIR=""
 DISK_IDENTITY_RULE_SOURCE="$ATLASO_SRC/image/common/udev/99-atlaso-disk-identity.rules"
 DATA_DISK_POLICY_SOURCE="$ATLASO_SRC/image/common/data-disks.conf"
 QEMU_GUEST_AGENT_BUILDER="$ATLASO_SRC/image/common/scripts/build-qemu-guest-agent-rpm.sh"
@@ -92,13 +93,11 @@ run_tdnf() {
       -- \
       tdnf -c "$ATLASO_INSTALLATION_MEDIA/tdnf.conf" -y "$@"
   else
-    # The historical aggregate can advertise newer packages at URLs it does
-    # not serve. Use the signed updates channel for online provisioning.
     python3 "$TDNF_PROGRESS_RUNNER" \
       --label "$label" \
       --cache-dir /var/cache/tdnf \
       -- \
-      tdnf -y --disablerepo=photon "$@"
+      tdnf -c "$PHOTON_BUILD_REPOSITORY_DIR/tdnf.conf" -y "$@"
   fi
 }
 
@@ -651,8 +650,16 @@ log_step "guest platform: $ATLASO_GUEST_PLATFORM"
 log_step "establishing the trusted Photon 5 updates repository"
 if [ -z "$ATLASO_INSTALLATION_MEDIA" ]; then
   python3 "$PHOTON_REPOSITORY_CONFIGURATOR"
+  # Upgrading photon-repos can install a stock snapshot repository that
+  # points at the historical aggregate. Keep this build on the repository
+  # admitted above, even after the upgrade changes the installed definitions.
+  PHOTON_BUILD_REPOSITORY_DIR="$(mktemp -d /run/atlaso-build-photon.XXXXXXXX)"
+  trap 'rm -f -- "$PHOTON_BUILD_REPOSITORY_DIR/photon-updates.repo" "$PHOTON_BUILD_REPOSITORY_DIR/tdnf.conf"; rmdir -- "$PHOTON_BUILD_REPOSITORY_DIR"' 0
+  install -m 0600 /etc/yum.repos.d/photon-updates.repo "$PHOTON_BUILD_REPOSITORY_DIR/photon-updates.repo"
+  printf '%s\n' '[main]' "reposdir=$PHOTON_BUILD_REPOSITORY_DIR" 'gpgcheck=1' 'keepcache=0' \
+    'installonly_limit=3' 'clean_requirements_on_remove=true' >"$PHOTON_BUILD_REPOSITORY_DIR/tdnf.conf"
   log_step "refreshing Photon package metadata"
-  tdnf -y clean all || true
+  run_tdnf "Photon build package cache cleanup" clean all
   run_tdnf "Photon package metadata refresh" makecache
   log_step "applying Photon OS updates"
   run_tdnf "Photon OS update" update
