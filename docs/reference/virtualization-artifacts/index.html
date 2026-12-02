@@ -3034,6 +3034,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#private-vmware-workstation-build-on-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Private VMware Workstation build on Linux
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#trial-ova-build-on-linux" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4434,6 +4445,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#private-vmware-workstation-build-on-linux" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Private VMware Workstation build on Linux
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#trial-ova-build-on-linux" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5066,6 +5088,29 @@ publish the unchanged bytes.</p>
 <p>The OVA contains files for the two payload disks. Its two 500 GiB data disks are fileless declarations. Import helpers
 retain fileless disks when the platform creates them, create only missing data disks, and reject reordered or
 conflicting disks.</p>
+<h2 id="private-vmware-workstation-build-on-linux">Private VMware Workstation build on Linux<a class="headerlink" href="#private-vmware-workstation-build-on-linux" title="Permanent link">&para;</a></h2>
+<p>The private Workstation workflow runs on GitHub Actions and exports a complete VMware OVF package. Install VMware
+Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner. Register the runner with the
+<code>atlaso-vmware-workstation</code> label in the private build repository. Provide a builder-owned mode-0700
+<code>/srv/atlaso-build</code> with at least 140 GiB free and verify the Workstation NAT and host-only networks. Leave the
+production appliance networks for the OVF import.</p>
+<ol>
+<li>In the private build repository, create the <code>vmware-build</code> environment restricted to <code>main</code>. Add the
+   <code>OP_SERVICE_ACCOUNT_TOKEN</code> environment secret with Read access to the <code>Atlaso Installer CI</code> 1Password Environment.
+   The Environment supplies the concealed <code>ATLASO_VM_ADMIN_PASSWORD</code> and <code>ATLASO_VM_ROOT_PASSWORD</code> variables.
+   Set <code>ATLASO_ONEPASSWORD_ENVIRONMENT_ID</code> as a masked secret containing the verified CI selector. Set the environment
+   variable <code>ATLASO_WORKSTATION_TOOLS_COMMIT</code> to the reviewed full commit from Atlaso's protected <code>main</code>.</li>
+<li>Install the reviewed <a href="../../../scripts/virtualization/workstation-build.yml">private workflow template</a> under
+   <code>.github/workflows</code> in the build repository. Dispatch <strong>Build VMware OVF</strong> on <code>main</code> with one published
+   Atlaso release tag such as <code>v0.9.549</code>.</li>
+<li>Verify that the run passed signed release admission, headless Packer construction, the canonical descriptor,
+   manifest, and payload validation, and a native VMware import and boot with disconnected NICs. Download the
+   <strong>VMware-OVF</strong> artifact from the run. Keep both payload disks, the descriptor, the manifest, and provenance together.</li>
+</ol>
+<p>If a run fails, retain its exact runner directory and original intent and ownership records under
+<code>/srv/atlaso-build</code> for diagnosis. Verify the state of the original VM before recovering or removing its files.
+A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
+<a href="#protected-release-runners">protected release procedure</a>.</p>
 <h2 id="trial-ova-build-on-linux">Trial OVA build on Linux<a class="headerlink" href="#trial-ova-build-on-linux" title="Permanent link">&para;</a></h2>
 <p>The manual <strong>Build trial Photon OVA</strong> workflow builds a VMware appliance directly from the
 <a href="https://github.com/vmware/photon/wiki/Downloading-Photon-OS#downloading-photon-os-50-ga">official Photon OS 5.0 GA OVA</a>.
