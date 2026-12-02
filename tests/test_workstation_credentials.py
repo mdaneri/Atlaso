@@ -31,8 +31,8 @@ def test_derives_fresh_credentials_without_leaking_environment(monkeypatch: pyte
         async def get_variables(selector: str) -> SimpleNamespace:
             assert selector == SELECTOR
             return SimpleNamespace(variables=[
-                SimpleNamespace(name="DEFAULT_ROOT_PASSWORD", value="example root material", masked=True),
-                SimpleNamespace(name="DEFAULT_ADMIN_PASSWORD", value="example admin material", masked=True),
+                SimpleNamespace(name="ATLASO_VM_ROOT_PASSWORD", value="example root material", masked=True),
+                SimpleNamespace(name="ATLASO_VM_ADMIN_PASSWORD", value="example admin material", masked=True),
             ])
 
         return SimpleNamespace(environments=SimpleNamespace(get_variables=get_variables))
@@ -49,7 +49,7 @@ def test_derives_fresh_credentials_without_leaking_environment(monkeypatch: pyte
 
 @pytest.mark.parametrize(
     ("invalid", "expected"),
-    [("selector", "pinned Atlaso"), ("token", "intact 1Password service-account token")],
+    [("selector", "pinned Atlaso Installer CI"), ("token", "intact 1Password service-account token")],
 )
 def test_invalid_input_stops_before_sdk(monkeypatch: pytest.MonkeyPatch, invalid: str, expected: str) -> None:
     """Refuse a different Environment or a malformed GitHub secret before authentication."""

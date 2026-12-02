@@ -1,4 +1,4 @@
-"""Admit private Linux Workstation builds against the pinned Atlaso Environment."""
+"""Admit private Linux Workstation builds against the pinned Atlaso Installer CI Environment."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Protocol
 
-ENVIRONMENT_SHA256 = "fe14b62fb2d23460202299784cb1080b9e0fcf202ed5d75b4843202cd68bdf06"
+ENVIRONMENT_SHA256 = "311962b65853aa61ef211d277275e84f29bacab3666001514882e18d99d1c41b"
 TIMEOUT_SECONDS = 30
 TOKEN_ENV = "OP_SERVICE_ACCOUNT_TOKEN"
 SELECTOR_ENV = "ATLASO_ONEPASSWORD_ENVIRONMENT_ID"
@@ -79,14 +79,14 @@ async def _retrieve(token: str, selector: str) -> BuildPasswords:
     try:
         response = await asyncio.wait_for(client.environments.get_variables(selector), timeout=TIMEOUT_SECONDS)
     except TimeoutError:
-        raise CredentialError("Reading the pinned Atlaso Environment timed out.") from None
+        raise CredentialError("Reading the pinned Atlaso Installer CI Environment timed out.") from None
     except Exception:  # noqa: BLE001 - never report SDK response details.
-        raise CredentialError("The authenticated service account could not read the pinned Atlaso Environment.") from None
+        raise CredentialError("The authenticated service account could not read the pinned Atlaso Installer CI Environment.") from None
 
     nonce = secrets.token_bytes(32)
     return BuildPasswords(
-        root=_make_password(response.variables, "DEFAULT_ROOT_PASSWORD", nonce),
-        admin=_make_password(response.variables, "DEFAULT_ADMIN_PASSWORD", nonce),
+        root=_make_password(response.variables, "ATLASO_VM_ROOT_PASSWORD", nonce),
+        admin=_make_password(response.variables, "ATLASO_VM_ADMIN_PASSWORD", nonce),
     )
 
 
@@ -95,7 +95,7 @@ def load_build_passwords() -> BuildPasswords:
     token = os.environ.pop(TOKEN_ENV, "")
     selector = os.environ.pop(SELECTOR_ENV, "")
     if hashlib.sha256(selector.encode()).hexdigest() != ENVIRONMENT_SHA256:
-        raise CredentialError("The workflow selector must identify the pinned Atlaso 1Password Environment.")
+        raise CredentialError("The workflow selector must identify the pinned Atlaso Installer CI Environment.")
     if not token:
         raise CredentialError("The protected workflow requires the OP_SERVICE_ACCOUNT_TOKEN environment secret.")
     if TOKEN_PATTERN.fullmatch(token) is None:
@@ -111,7 +111,7 @@ def main() -> int:
         load_build_passwords()
     except CredentialError as exc:
         parser.exit(1, f"{exc}\n")
-    print("The Atlaso Environment authorized the VMware build.")
+    print("The Atlaso Installer CI Environment authorized the VMware build.")
     return 0
 
 

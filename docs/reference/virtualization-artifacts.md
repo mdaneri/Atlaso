@@ -334,8 +334,9 @@ Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner
 production appliance networks for the OVF import.
 
 1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
-   `OP_SERVICE_ACCOUNT_TOKEN` environment secret with read access to the pinned Atlaso 1Password Environment.
-   Set the masked environment secret `ATLASO_ONEPASSWORD_ENVIRONMENT_ID` to the verified selector. Set the environment
+   `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.
+   The Environment supplies the concealed `ATLASO_VM_ADMIN_PASSWORD` and `ATLASO_VM_ROOT_PASSWORD` variables.
+   Set `ATLASO_ONEPASSWORD_ENVIRONMENT_ID` as a masked secret containing the verified CI selector. Set the environment
    variable `ATLASO_WORKSTATION_TOOLS_COMMIT` to the reviewed full commit from Atlaso's protected `main`.
 2. Install the reviewed [private workflow template](../../scripts/virtualization/workstation-build.yml) under
    `.github/workflows` in the build repository. Dispatch **Build VMware OVF** on `main` with one published
