@@ -3504,9 +3504,15 @@ with WindowsFiles().opened(Path(sys.argv[1]), directory=True) as (_, identity, _
         } finally { $caFile.Dispose() }
         $runtimeConsumerPins.Add([Atlaso.WorkstationFileIdentity]::PinOrdinaryReadFile($routingWanCaPath, $true))
         $ApplianceIPAddress = $routingWanAppliance.Address
-        if (-not (Test-ApplianceOpenApi -Url "https://$ApplianceIPAddress/openapi.json" -TrustedCaPath $routingWanCaPath)) {
-            throw 'Routing/WAN appliance did not prove HTTPS at its owned address before deployment.'
-        }
+        # The public CA can be published before NGINX starts serving its leaf.
+        $deadline = [DateTimeOffset]::UtcNow.AddSeconds(90)
+        do {
+            if (Test-ApplianceOpenApi -Url "https://$ApplianceIPAddress/openapi.json" -TrustedCaPath $routingWanCaPath) { break }
+            if ([DateTimeOffset]::UtcNow -ge $deadline) {
+                throw 'Routing/WAN appliance did not prove HTTPS at its owned address before deployment.'
+            }
+            Start-Sleep -Seconds 3
+        } while ($true)
     }
     if (-not $ApplianceIPAddress) {
         $ApplianceIPAddress = Wait-GuestIPv4 -Path $applianceVmx -TimeoutSeconds 300 -GuestUser $ApplianceSshUser -GuestPassword $applianceSshPasswordSecure -Name $applianceName
