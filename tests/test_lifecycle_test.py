@@ -2261,6 +2261,8 @@ def test_routing_probe_commands_cover_block_allow_and_route_role_paths():
 
     assert "test \"$rc\" -eq 1" in blocked
     assert "test \"$rc\" -eq 1" not in allowed
+    assert "ip addr replace 192.168.50.2/24 dev eth1" in blocked
+    assert "ip addr replace 192.168.50.2/24 dev eth1" in allowed
     assert "ip route replace 172.31.50.0/24 via 192.168.50.1 dev eth1" in allowed
     assert "ip link add link eth2 name eth2.50 type vlan id 50" in route_role
     assert "ip route replace 172.31.50.0/24 via 192.168.60.1 dev eth2.50" in route_role
@@ -2296,7 +2298,7 @@ def test_routing_probes_reject_setup_and_local_ping_errors(probe_kind, failure, 
         applicable = {"addr", "route", "link", "vlan", "module"}
     elif probe_kind == "access":
         command = lifecycle.client_a_access_to_wan_command(args, expect_success=False)
-        applicable = {"route"}
+        applicable = {"addr", "route", "link"}
     else:
         command = lifecycle.client_b_wan_setup_command(args, include_vlan_route=True)
         applicable = {"addr", "route", "link"}

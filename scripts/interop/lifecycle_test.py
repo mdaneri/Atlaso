@@ -5021,13 +5021,17 @@ def client_a_access_to_wan_command(args: argparse.Namespace, *, expect_success: 
     site = ip_interface(args.site_cidr)
     wan = ip_interface(args.wan_cidr)
     site_ip = str(site.ip)
+    site_peer_ip = second_host_address(args.site_cidr)
+    if site_peer_ip == site_ip:
+        site_peer_ip = host_address(args.site_cidr, 1)
     wan_peer_ip = second_host_address(args.wan_cidr)
     probe = f"ping -c 2 -W 2 {wan_peer_ip}"
     if not expect_success:
         probe = '{ ' + probe + '; rc=$?; test "$rc" -eq 1; }'
     return (
         f"ELEV=\"$({elevation_probe()})\" && test -n \"$ELEV\" && "
-        "{ $ELEV /usr/local/sbin/atlaso-refresh-test-dhcp 2>/dev/null || /usr/local/sbin/atlaso-refresh-test-dhcp 2>/dev/null || true; } && "
+        f"$ELEV ip addr replace {site_peer_ip}/{site.network.prefixlen} dev eth1 && "
+        "$ELEV ip link set eth1 up && "
         f"$ELEV ip route replace {wan.network} via {site_ip} dev eth1 && "
         f"{probe}"
     )
@@ -5402,6 +5406,10 @@ def wan_packet_loss_check(client: HttpClient, args: argparse.Namespace) -> dict[
         f"$ELEV ip route replace {wan.network} via {site_ip} dev eth1; "
         f"ping -c 2 -W 2 {wan_peer_ip}"
     )
+    if getattr(args, "routing_wan_only", False):
+        client_b_setup = client_b_wan_setup_command(args)
+        loss_ping = client_a_access_to_wan_command(args, expect_success=False)
+        recovery_ping = client_a_access_to_wan_command(args, expect_success=True)
 
     wan_client = authenticated_ui_client(client, args)
 
