@@ -16,6 +16,7 @@ from pathlib import Path
 
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 TDNF_ERROR_LINE_RE = re.compile(r"^(?:Error(?:\(\d+\))?\s*:|Disabling Repo:)")
+TDNF_PACKAGE_404_RE = re.compile(r"^Error:\s+404 when downloading https?://\S+\.rpm(?:[?.\s]|$)")
 
 
 def _format_duration(seconds: float) -> str:
@@ -124,6 +125,7 @@ def run(
     cache_dir: Path,
     heartbeat_seconds: float,
     failure_tail_lines: int,
+    retry_package_404: bool = False,
 ) -> int:
     """Run operation.
 
@@ -133,6 +135,7 @@ def run(
         cache_dir: Cache dir supplied by the caller.
         heartbeat_seconds: Heartbeat seconds supplied by the caller.
         failure_tail_lines: Failure tail lines supplied by the caller.
+        retry_package_404: Refresh repository metadata once after an online RPM download returns HTTP 404.
 
     Returns:
         The run result.
@@ -193,6 +196,7 @@ def run(
 
     elapsed = _format_duration(time.monotonic() - started)
     reported_failure = status == 0 and _reported_tdnf_failure(output_path)
+    retry = False
     if status == 0 and not reported_failure:
         print(f"==> Atlaso appliance: {label} completed in {elapsed}", flush=True)
     else:
@@ -207,13 +211,31 @@ def run(
             file=sys.stderr,
             flush=True,
         )
-        for line in _failure_tail(output_path, failure_tail_lines):
+        lines = _failure_tail(output_path, failure_tail_lines)
+        for line in lines:
             print(line, file=sys.stderr)
+        retry = retry_package_404 and any(TDNF_PACKAGE_404_RE.match(line) for line in lines)
 
     try:
         output_path.unlink()
     except OSError:
         pass
+    if retry:
+        print("==> Atlaso appliance: refreshing repository metadata after an RPM download returned HTTP 404", flush=True)
+        for metadata_arguments in (("clean", "metadata"), ("makecache",)):
+            refresh_status = run(
+                ["tdnf", "-y", *metadata_arguments],
+                label=f"Photon package metadata {metadata_arguments[0]}",
+                cache_dir=cache_dir,
+                heartbeat_seconds=heartbeat_seconds,
+                failure_tail_lines=failure_tail_lines,
+            )
+            if refresh_status:
+                return refresh_status
+        return run(
+            command, label=label, cache_dir=cache_dir,
+            heartbeat_seconds=heartbeat_seconds, failure_tail_lines=failure_tail_lines,
+        )
     return 1 if reported_failure else status
 
 
@@ -234,6 +256,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", type=Path, default=Path("/var/cache/tdnf"))
     parser.add_argument("--heartbeat-seconds", type=float, default=30)
     parser.add_argument("--failure-tail-lines", type=int, default=200)
+    parser.add_argument("--retry-package-404", action="store_true")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
 
@@ -244,6 +267,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--heartbeat-seconds must be greater than zero")
     if args.failure_tail_lines <= 0:
         parser.error("--failure-tail-lines must be greater than zero")
+    if args.retry_package_404 and command[:3] != ["tdnf", "-y", "install"]:
+        parser.error("--retry-package-404 is supported only for an online TDNF install")
 
     return run(
         command,
@@ -251,6 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         cache_dir=args.cache_dir,
         heartbeat_seconds=args.heartbeat_seconds,
         failure_tail_lines=args.failure_tail_lines,
+        retry_package_404=args.retry_package_404,
     )
 
 

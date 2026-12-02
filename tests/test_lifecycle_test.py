@@ -33,6 +33,87 @@ def load_lifecycle_module():
     return module
 
 
+def test_live_routing_rejects_missing_trust_before_loading_secrets():
+    """A routing-only invocation cannot fall back to the legacy transports."""
+    lifecycle = load_lifecycle_module()
+    with pytest.raises(SystemExit, match="2"):
+        lifecycle.parse_args(["--routing-wan-only", "--secret-stdin"])
+
+
+@pytest.mark.parametrize("https_status", [200, 302])
+def test_routing_admission_checks_https_then_all_ssh_hosts(tmp_path, monkeypatch, https_status):
+    """An unverified HTTPS endpoint prevents SSH authentication and appliance Apply.
+
+    Args:
+        tmp_path: Isolated location for the public fixture CA.
+        monkeypatch: Replace network probes with ordered test doubles.
+        https_status: Returned status from the HTTPS probe.
+    """
+    lifecycle = load_lifecycle_module()
+    ca = tmp_path / "ca.pem"
+    ca.write_text("synthetic ca", encoding="ascii")
+    args = argparse.Namespace(
+        appliance_url="https://192.0.2.10",
+        appliance_ssh_host="192.0.2.10",
+        client_a_host="192.0.2.11",
+        client_b_host="192.0.2.12",
+        routing_wan_ca_file=ca,
+    )
+    calls = []
+
+    class FixtureClient:
+        """Record admission settings and report the selected HTTP status."""
+
+        def __init__(self, url, *, trusted_ca_pem, strict_origin):
+            """Require strict HTTPS for the original VM address.
+
+            Args:
+                url: Management endpoint supplied by the routing runner.
+                trusted_ca_pem: Public CA supplied by the original VM.
+                strict_origin: Whether redirects must remain on the admitted VM.
+            """
+            assert url == args.appliance_url
+            assert trusted_ca_pem == "synthetic ca"
+            assert strict_origin
+
+        def request(self, method, path, *, follow_redirects):
+            """Record a credential-free readiness request.
+
+            Args:
+                method: HTTP method used by the runner.
+                path: Endpoint requested before authentication.
+                follow_redirects: Whether the runner permits a redirect.
+            """
+            assert (method, path, follow_redirects) == ("GET", "/openapi.json", False)
+            calls.append("https")
+            return https_status, "", {}
+
+    def ssh_probe(host, options, command, *, role):
+        """Record the subsequent SSH admission command.
+
+        Args:
+            host: Address of the owned VM.
+            options: Exact lifecycle options shared by the probes.
+            command: Expected read-only SSH command.
+            role: Appliance or client identity.
+        """
+        assert options is args and command == "true"
+        calls.append((host, role))
+        return {"returncode": 0}
+
+    monkeypatch.setattr(lifecycle, "HttpClient", FixtureClient)
+    monkeypatch.setattr(lifecycle, "ssh_command", ssh_probe)
+    if https_status == 200:
+        lifecycle.routing_wan_http_client(args)
+        assert calls == [
+            "https", ("192.0.2.10", "appliance"), ("192.0.2.11", "client"), ("192.0.2.12", "client"),
+        ]
+    else:
+        with pytest.raises(lifecycle.LifecycleError, match="HTTPS readiness"):
+            lifecycle.routing_wan_http_client(args)
+        assert calls == ["https"]
+
+
 @pytest.mark.parametrize("state", ["complete", "unknown", "missing_config"])
 def test_dhcp_pool_acceptance_restores_native_checks_and_rejects_unknown(monkeypatch, state):
     """The deployed check restores opt-out and never counts unknown evidence as acceptance.
@@ -520,7 +601,7 @@ def test_load_lifecycle_secrets_allows_focused_runs_without_vcf_backup_password(
         focused_option: Focused lifecycle option under test.
     """
     lifecycle = load_lifecycle_module()
-    args = lifecycle.parse_args(["--secret-stdin", focused_option])
+    args = lifecycle.parse_args(["--secret-stdin", "--plan-only", focused_option])
     secret_values = {
         "password": "AdminSecret!",
         "appliance_ssh_password": "ApplianceSecret!",

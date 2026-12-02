@@ -699,6 +699,10 @@ $reverseProxyUpstreamHost = if ($ReverseProxyOnly) {
     Get-AtlasoSiteHostIpv4Address -NetworkName $SiteANetwork -SiteCidr $SiteCidr -Vmrun $VmrunPath -BridgeAlias $BridgedInterfaceAlias
 } else { '' }
 
+if ($RoutingWanOnly -and -not $PlanOnly -and
+        ($ApplianceSshUser -cne 'root' -or $null -eq $RootPassword -or $ApplianceIPAddress -or $ApplianceUrl -or $AllowDryRunApply)) {
+    throw 'Routing/WAN requires a separate protected root credential, discovered addresses, and real Apply.'
+}
 if (-not $PlanOnly) {
     if ($null -eq $AdminPassword) {
         $AdminPassword = Read-Host -Prompt 'Atlaso lifecycle administrator password' -AsSecureString

@@ -735,10 +735,13 @@ as dynamic and usable before overlap checks continue. A known preparation failur
 management and unused-lab baseline through the ordinary audited Apply. An unknown Apply outcome or incomplete
 restoration preserves the fixture for recovery. The mode then exercises DHCP/SLAAC overlap through the canonical
 lifecycle wrapper.
-`-RoutingWanOnly` retains its existing static routing scenario. It enables the global Routing/WAN settings before
-the first Apply and host forwarding checks. The Access routing permission is added only after the fixture proves
-that Access traffic is blocked without that permission. Focused unit tests do not replace native acceptance
-for automatic IPv6 acquisition, lease expiry, rollback, or reboot.
+The focused Routing/WAN run requires original ownership receipts, the separate protected root credential, and real Apply.
+It reads each VM's management address and Ed25519 host key through VMware guest operations on the original VMX.
+It binds the addresses to the observed management adapters, verifies the appliance HTTPS certificate against the public
+CA copied from that appliance, and verifies all three SSH keys before the first Apply. Session renewal keeps the same CA.
+The run proves default blocking on a Route path, applies a directed Allow, checks forwarding, then removes the rule and
+verifies that blocking returns. Focused unit tests cannot establish automatic IPv6 acquisition, lease expiry, rollback,
+or reboot behavior.
 The native source-rule proof also requires the persistent, dual-family local-origin terminal guard at priority 6004
 after Apply and after address renewal; otherwise a newly acquired DHCP or SLAAC source could use the main table
 before its exact lookup/unreachable pair is installed. Priorities 6000–6002 allow only unspecified, link-local, and

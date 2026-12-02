@@ -662,6 +662,10 @@ $originalOwnershipRecords = [Collections.Generic.List[object]]::new()
 $durableOwnershipRoot = ''
 $lifecycleTaskId = if ($env:CODEX_THREAD_ID) { $env:CODEX_THREAD_ID } elseif ($OwnershipTaskId) { $OwnershipTaskId } else { $LabName }
 $externalOwnershipEnabled = -not $PlanOnly -and [bool]($env:CODEX_THREAD_ID -or $OwnershipRoot -or $OwnershipTaskId)
+if ($RoutingWanOnly -and -not $PlanOnly -and (-not $externalOwnershipEnabled -or
+        $ApplianceSshUser -cne 'root' -or $ApplianceIPAddress -or $ApplianceUrl -or $AllowDryRunApply)) {
+    throw 'Routing/WAN requires original VM ownership, root SSH, discovered addresses, and real Apply.'
+}
 if ($externalOwnershipEnabled) {
     if ($lifecycleTaskId -notmatch '^[A-Za-z0-9_-]{1,128}$') { throw 'A valid lifecycle ownership task identifier is required.' }
     Import-LifecycleOwnershipPrimitives -RepositoryRoot $repoRoot -Commit $sourceCommit
@@ -765,7 +769,7 @@ if (-not $PlanOnly) {
         throw 'Lifecycle secret bundle property is missing or invalid: EsxiPassword'
     }
     $adminPasswordSecure = $secretBundle.AdminPassword
-    $rootPasswordSecure = Get-LifecycleRootCredential -Bundle $secretBundle -AdminPassword $adminPasswordSecure -RequireRoot:($RoutingOverlapOnly -or $NtpColdStartOnly)
+    $rootPasswordSecure = Get-LifecycleRootCredential -Bundle $secretBundle -AdminPassword $adminPasswordSecure -RequireRoot:($RoutingWanOnly -or $RoutingOverlapOnly -or $NtpColdStartOnly)
     $sshPasswordSecure = $secretBundle.SshPassword
     $vcfBackupPasswordSecure = $secretBundle.VcfBackupPassword
     $esxiPasswordSecure = $secretBundle.EsxiPassword
@@ -2036,6 +2040,41 @@ function Get-VmxEthernetMacAddress {
 
 <#
 .SYNOPSIS
+Bind the management address and public SSH key to an original routing lab VM.
+.PARAMETER Vmx
+Exact originally receipted VMX for the selected role.
+.PARAMETER Role
+Appliance or one of the two native forwarding clients.
+#>
+function Get-RoutingWanGuestTrust {
+    param([string]$Vmx, [ValidateSet('appliance', 'client-a', 'client-b')][string]$Role)
+
+    $owner = @($originalOwnershipRecords | Where-Object { $_.resource -ieq $Vmx })
+    if ($owner.Count -ne 1 -or $owner[0].sha256 -notmatch '^[0-9a-f]{64}$') {
+        throw 'Routing/WAN guest admission requires an original VM receipt.'
+    }
+    $guest = Get-RoutingOverlapGuest -Vmx $Vmx -Role $Role -Phase 'routing-wan-trust'
+    $mac = (Get-VmxEthernetMacAddress -Path $Vmx -Index 0).ToLowerInvariant().Replace('-', ':')
+    $link = @($guest.Inventory.links | Where-Object { $_.mac -ceq $mac })
+    $addresses = @($link.addresses | ForEach-Object {
+        $literal = [string]($_ -split '/', 2)[0]
+        $parsed = $null
+        if ([Net.IPAddress]::TryParse($literal, [ref]$parsed) -and
+            $parsed.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and
+            -not [Net.IPAddress]::IsLoopback($parsed) -and $literal -notmatch '^169\.254\.') {
+            $parsed.ToString()
+        }
+    })
+    $key = [string]$guest.Inventory.ssh_public_key
+    if ($link.Count -ne 1 -or $addresses.Count -ne 1 -or $key -cnotmatch '^ssh-ed25519 [A-Za-z0-9+/]+={0,2}$') {
+        throw 'Routing/WAN guest management link, address, or Ed25519 identity is ambiguous.'
+    }
+    $null = ConvertTo-AtlasoWorkstationSshHostKeyEvidence -PublicKey $key
+    return [pscustomobject]@{ Address = $addresses[0]; HostKey = $key; CaPem = $guest.Inventory.ca_pem }
+}
+
+<#
+.SYNOPSIS
 Resolve a guest IPv4 address from neighbor cache by MAC.
 
 .PARAMETER Path
@@ -2195,11 +2234,21 @@ Probe a URL for successful openapi endpoint response.
 
 .PARAMETER Url
 OpenAPI URL to probe.
+.PARAMETER TrustedCaPath
+Pinned public CA copied from the original routing lab appliance.
 #>
 function Test-ApplianceOpenApi {
-    param([string]$Url)
+    param([string]$Url, [string]$TrustedCaPath)
 
     $curl = Get-Command curl.exe -ErrorAction SilentlyContinue
+    if ($TrustedCaPath) {
+        if (-not $curl) { throw 'Pinned Routing/WAN HTTPS probing requires curl.exe.' }
+        $probeArguments = @('--cacert', $TrustedCaPath, '--proto', '=https', '--noproxy', '*',
+            '--connect-timeout', '5', '--max-time', '10', '--silent', '--output', 'NUL',
+            '--write-out', '%{http_code}', $Url)
+        $status = & $curl.Source @probeArguments
+        return $LASTEXITCODE -eq 0 -and $status -ceq '200'
+    }
     if ($curl) {
         & $curl.Source -k -f -sS $Url 2>$null | Out-Null
         return $LASTEXITCODE -eq 0
@@ -2504,6 +2553,8 @@ function Sync-ApplianceApplicationWheel {
                     if ($overlapRecoveryUncertain) { throw }
                     $false
                 }
+            } elseif ($RoutingWanOnly) {
+                Test-ApplianceOpenApi -Url "$ApplianceUrl/openapi.json" -TrustedCaPath $routingWanCaPath
             } else { Test-ApplianceOpenApi -Url "$ApplianceUrl/openapi.json" }
             if ($ready) {
                 # Return the digest established while both the source snapshot
@@ -2645,6 +2696,8 @@ $overlapControlNetwork = $ManagementNetwork
 if ($RoutingOverlapOnly) {
     $ManagementNetwork = "lan:$LabName-OverlapManagement"
     $SiteANetwork = "lan:$LabName-OverlapLab"
+}
+if ($RoutingWanOnly -or $RoutingOverlapOnly) {
     . (Join-Path $runtimeVmwareRoot 'Atlaso.RoutingOverlap.ps1')
 }
 $applianceName = "$LabName-Appliance"
@@ -3403,6 +3456,41 @@ with WindowsFiles().opened(Path(sys.argv[1]), directory=True) as (_, identity, _
         $overlapStarted = $true
         Invoke-RoutingOverlapPhase -Phase bootstrap -Descriptor $overlapDescriptor
     }
+    if ($RoutingWanOnly) {
+        $deadline = [DateTimeOffset]::UtcNow.AddMinutes(5)
+        do {
+            $caReady = Invoke-VmrunBounded -Arguments @('-T', 'ws', '-gu', 'root', '-gp', $RootGuestPassword,
+                'runScriptInGuest', $applianceVmx, '/bin/sh', 'test -s /etc/atlaso/ca/root.crt') -TimeoutSeconds 15
+            if (-not $caReady.TimedOut -and $caReady.ExitCode -eq 0) { break }
+            if ([DateTimeOffset]::UtcNow -ge $deadline) { throw 'Routing/WAN appliance did not publish its HTTPS CA.' }
+            Start-Sleep -Seconds 3
+        } while ($true)
+        $routingWanAppliance = Get-RoutingWanGuestTrust -Vmx $applianceVmx -Role appliance
+        $routingWanClientA = Get-RoutingWanGuestTrust -Vmx $clientAVmx -Role client-a
+        $routingWanClientB = Get-RoutingWanGuestTrust -Vmx $clientBVmx -Role client-b
+        $guestTrust = @($routingWanAppliance, $routingWanClientA, $routingWanClientB)
+        if ($guestTrust.Address | Group-Object | Where-Object Count -ne 1) {
+            throw 'Routing/WAN management addresses are not unique.'
+        }
+        if ($guestTrust.HostKey | Group-Object -CaseSensitive | Where-Object Count -ne 1) {
+            throw 'Routing/WAN SSH identities are not unique.'
+        }
+        if ($routingWanAppliance.CaPem -isnot [string] -or $routingWanAppliance.CaPem.Length -gt 65536 -or
+            $routingWanAppliance.CaPem -cnotmatch '\A\s*-----BEGIN CERTIFICATE-----\s+[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*\z') {
+            throw 'Routing/WAN appliance CA readback is invalid.'
+        }
+        $routingWanCaPath = Join-Path $resultRoot 'routing-wan-appliance-ca.pem'
+        $caFile = [IO.File]::Open($routingWanCaPath, 'CreateNew', 'Write', 'None')
+        try {
+            $caFile.Write([Text.Encoding]::ASCII.GetBytes($routingWanAppliance.CaPem))
+            $caFile.Flush($true)
+        } finally { $caFile.Dispose() }
+        $runtimeConsumerPins.Add([Atlaso.WorkstationFileIdentity]::PinOrdinaryReadFile($routingWanCaPath, $true))
+        $ApplianceIPAddress = $routingWanAppliance.Address
+        if (-not (Test-ApplianceOpenApi -Url "https://$ApplianceIPAddress/openapi.json" -TrustedCaPath $routingWanCaPath)) {
+            throw 'Routing/WAN appliance did not prove HTTPS at its owned address before deployment.'
+        }
+    }
     if (-not $ApplianceIPAddress) {
         $ApplianceIPAddress = Wait-GuestIPv4 -Path $applianceVmx -TimeoutSeconds 300 -GuestUser $ApplianceSshUser -GuestPassword $applianceSshPasswordSecure -Name $applianceName
         if (-not $ApplianceIPAddress) {
@@ -3434,7 +3522,7 @@ with WindowsFiles().opened(Path(sys.argv[1]), directory=True) as (_, identity, _
         Save-ApplianceSourceNetworkEvidence -ApplianceVmx $applianceVmx
         Sync-ApplianceHelperScript -ApplianceVmx $applianceVmx
         $applianceWheel = Sync-ApplianceApplicationWheel -ApplianceVmx $applianceVmx
-        if ($RoutingOverlapOnly -or $NtpColdStartOnly) {
+        if ($RoutingWanOnly -or $RoutingOverlapOnly -or $NtpColdStartOnly) {
             Save-ApplianceDeploymentIdentity -ApplianceVmx $applianceVmx -Wheel $applianceWheel
         }
     }
@@ -3475,7 +3563,9 @@ with WindowsFiles().opened(Path(sys.argv[1]), directory=True) as (_, identity, _
         })
         Write-Host "Certificate clone evidence: $($certificateRuntime.Path)"
     } else {
-    if ($TimeSourceOnly) {
+    if ($RoutingWanOnly) {
+        $applianceHostKey = $routingWanAppliance.HostKey
+    } elseif ($TimeSourceOnly) {
         $applianceHostKey = (Get-AtlasoWorkstationSshHostKey -VmxPath $applianceVmx -VmrunPath $resolvedVmrun -TimeoutSeconds 300).Fingerprint
     } else {
         $applianceHostKey = Get-PlinkHostKey -HostName $ApplianceIPAddress -UserName $ApplianceSshUser -Password $applianceSshPasswordSecure
@@ -3484,7 +3574,12 @@ with WindowsFiles().opened(Path(sys.argv[1]), directory=True) as (_, identity, _
     $clientBHost = ''
     $clientAHostKey = ''
     $clientBHostKey = ''
-    if (-not $ReverseProxyOnly) {
+    if ($RoutingWanOnly) {
+        $clientAHost = $routingWanClientA.Address
+        $clientBHost = $routingWanClientB.Address
+        $clientAHostKey = $routingWanClientA.HostKey
+        $clientBHostKey = $routingWanClientB.HostKey
+    } elseif (-not $ReverseProxyOnly) {
         if (-not ($OidcOnly -or $TimeSourceOnly -or $singleApplianceFixture)) {
             $clientAHost = Wait-GuestIPv4 -Path $clientAVmx -GuestUser $ClientSshUser -GuestPassword $sshPasswordSecure -Name $clientAName
             $clientBHost = Wait-GuestIPv4 -Path $clientBVmx -GuestUser $ClientSshUser -GuestPassword $sshPasswordSecure -Name $clientBName
@@ -3549,7 +3644,7 @@ with WindowsFiles().opened(Path(sys.argv[1]), directory=True) as (_, identity, _
             )
         }
     }
-    if ($RoutingWanOnly) { $basePythonArgs += '--routing-wan-only' }
+    if ($RoutingWanOnly) { $basePythonArgs += @('--routing-wan-only', '--routing-wan-ca-file', $routingWanCaPath) }
 
     $initialResultRoot = if ($SkipBackupRestoreTest) { $resultRoot } else { Join-Path $resultRoot 'initial' }
     $restoredResultRoot = Join-Path $resultRoot 'restored'
