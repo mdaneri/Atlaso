@@ -305,7 +305,7 @@ jobs:
     name: ${{ github.event_name == 'workflow_dispatch' && 'Trusted Python tests validation' || github.event_name == 'pull_request' && github.actor == 'github-actions[bot]' && 'Approval-gated Python tests' || 'Python tests' }}
     runs-on: ubuntu-latest
     # Include dependency setup and runner cleanup around the complete suite.
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7
         with:
