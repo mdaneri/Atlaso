@@ -73,6 +73,11 @@ The review selects valid changes and unfinished setup by default. Cleared choice
 stay checked and locked with a reason. Clear the originating change to recompute the plan. Resolve validation errors
 in any required component before submitting.
 
+To revise how a pending VCF Backups, VCF Offline Depot, or VCF Private Registry storage change handles existing
+files, reopen **Change storage** on the service page. Keep the pending volume selected, choose **Next**, then select
+**Move**, **Leave**, or **Delete** under **Existing data**. Review and save the revised choice, then reopen
+**Review appliance changes** to verify the updated action before submitting.
+
 The summary shows changed components, required dependencies, explicit choices, and complete scope. For example,
 **2 changed components + 5 required dependencies = 7 components to process** means one task with seven components.
 Network/WAN dependencies protect management access and replay translation even when they have no pending edits.

@@ -316,6 +316,70 @@ def test_disabled_backups_show_pending_storage_only_when_staged_for_apply(client
     assert change["proposed_path"] == "/mnt/backup/vcf-backups"
 
 
+@pytest.mark.parametrize(
+    ("page_path", "storage_unit", "service_directory"),
+    [
+        ("/vcf-backups", "vcf_backups", "vcf-backups"),
+        ("/vcf-offline-depot", "vcf_offline_depot", "vcf-offline-depot"),
+        ("/vcf-private-registry", "vcf_private_registry_storage", "vcf-registry"),
+    ],
+)
+def test_pending_vcf_storage_policy_can_be_revised_for_the_same_volume(
+    client, page_path, storage_unit, service_directory
+):
+    """Persist a revised data action for the same staged storage assignment.
+
+    Args:
+        client: HTTP test client used to exercise the Atlaso application.
+        page_path: VCF service page with the shared storage wizard.
+        storage_unit: Appliance Apply storage unit for the service.
+        service_directory: Direct child directory under the registered volume.
+    """
+    from atlaso.app.database import SessionLocal
+    from atlaso.app.models import EsxStorageVolume
+
+    login(client)
+    page = client.get(page_path)
+    assert page.status_code == 200
+    csrf = page.text.split('name="csrf" value="', 1)[1].split('"', 1)[0]
+    volume_uuid = "49b6850b-a8a2-4e62-878f-b9656f74fb5b"
+    mount_path = "/mnt/atlaso-esx-storage"
+    assignment_path = f"{mount_path}/{service_directory}"
+    with SessionLocal() as db:
+        db.add(
+            EsxStorageVolume(
+                name="VCF service volume",
+                source_type="mounted_ext4",
+                stable_device_id="/dev/disk/by-id/ata-atlaso-vcf-storage-policy",
+                filesystem_uuid=volume_uuid,
+                mount_path=mount_path,
+                state="mounted",
+                applied=True,
+            )
+        )
+        db.commit()
+
+    data = {"csrf": csrf, "storage_assignment_only": "1", "storage_volume_uuid": volume_uuid}
+    for policy in ("move", "delete"):
+        response = client.post(
+            f"{page_path}/settings",
+            data={**data, "storage_migration_policy": policy},
+            headers={"X-Atlaso-Autosave": "1"},
+        )
+        assert response.status_code == 200
+        assert response.json()["storage_volume_uuid"] == volume_uuid
+        assert response.json()["storage_volume_path"] == assignment_path
+        assert f'name="storage_migration_policy" value="{policy}" checked' in client.get(page_path).text
+
+        review = client.get("/appliance-apply/review", params={"selected_units": storage_unit})
+        assert review.status_code == 200
+        unit = next(unit for unit in review.json()["units"] if unit["id"] == storage_unit)
+        assert unit["storage_change"]["action"] == policy
+        assert unit["storage_change"]["proposed_path"] == assignment_path
+        if policy == "delete":
+            assert unit["storage_change"]["confirmation"] == f'DELETE {unit["storage_change"]["previous_path"]}'
+
+
 def test_registry_storage_wizard_saves_desired_state_and_reserves_volume(client):
     """Verify registry storage review and Apply independently of Harbor settings.
 
