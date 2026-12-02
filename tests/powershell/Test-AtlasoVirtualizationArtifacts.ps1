@@ -924,9 +924,9 @@ foreach ($required in @(
         'atlaso-vmware-ova-provenance',
         'Assert-AtlasoCanonicalOvf',
         'Assert-AtlasoCanonicalOva',
-        'scripts\virtualization\validate_ova.py'
+        'scripts/virtualization/validate_ova.py'
     )) {
-    if (-not $ovaExporter.Contains($required)) {
+    if (-not $ovaExporter.Replace('\', '/').Contains($required)) {
         throw "The canonical OVA exporter is missing provenance or validation marker: $required"
     }
 }

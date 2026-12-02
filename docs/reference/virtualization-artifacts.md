@@ -325,6 +325,31 @@ The OVA contains files for the two payload disks. Its two 500 GiB data disks are
 retain fileless disks when the platform creates them, create only missing data disks, and reject reordered or
 conflicting disks.
 
+## Private VMware Workstation build on Linux
+
+The private Workstation workflow runs on GitHub Actions and exports a complete VMware OVF package. Install VMware
+Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner. Register the runner with the
+`atlaso-vmware-workstation` label in the private build repository. Provide a builder-owned mode-0700
+`/srv/atlaso-build` with at least 140 GiB free and verify the Workstation NAT and host-only networks. Leave the
+production appliance networks for the OVF import.
+
+1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
+   `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.
+   The Environment supplies the concealed `ATLASO_VM_ADMIN_PASSWORD` and `ATLASO_VM_ROOT_PASSWORD` variables.
+   Set `ATLASO_ONEPASSWORD_ENVIRONMENT_ID` as a masked secret containing the verified CI selector. Set the environment
+   variable `ATLASO_WORKSTATION_TOOLS_COMMIT` to the reviewed full commit from Atlaso's protected `main`.
+2. Install the reviewed [private workflow template](../../scripts/virtualization/workstation-build.yml) under
+   `.github/workflows` in the build repository. Dispatch **Build VMware OVF** on `main` with one published
+   Atlaso release tag such as `v0.9.549`.
+3. Verify that the run passed signed release admission, headless Packer construction, the canonical descriptor,
+   manifest, and payload validation, and a native VMware import and boot with disconnected NICs. Download the
+   **VMware-OVF** artifact from the run. Keep both payload disks, the descriptor, the manifest, and provenance together.
+
+If a run fails, retain its exact runner directory and original intent and ownership records under
+`/srv/atlaso-build` for diagnosis. Verify the state of the original VM before recovering or removing its files.
+A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
+[protected release procedure](#protected-release-runners).
+
 ## Trial OVA build on Linux
 
 The manual **Build trial Photon OVA** workflow builds a VMware appliance directly from the

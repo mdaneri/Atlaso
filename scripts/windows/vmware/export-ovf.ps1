@@ -5,6 +5,8 @@ Export a VMware VMX into a validated Atlaso OVF/OVA package.
 Checks the latest PowerCLI suite before export admission. Ordinary exports refresh
 outdated source and stop for review, commit, and image rebuild. Release and
 prerelease modes check without modifying source; current locks remain untouched.
+Linux supports only protected OVF export from a verified release template into a
+new output directory. The input VM stays powered off and existing outputs are preserved.
 
 .PARAMETER SourceVmxPath
 Explicit path to the proven task-owned, local/test, or release-owned source VMX used for ovftool export.
@@ -52,7 +54,7 @@ Release-specific label of the approved ephemeral KVM runner.
 .PARAMETER NoWait
 Return after workflow dispatch instead of waiting for hosted publication.
 .PARAMETER VirtualizationSourceMetadata
-Internal verified software-release metadata embedded into OVA provenance.
+Verified software-release metadata used for protected VMware package provenance.
 .PARAMETER ProtectedExport
 Internal prerelease export mode that checks the PowerCLI baseline without changing source.
 .PARAMETER ExportPackageDirectory
@@ -120,6 +122,19 @@ param(
     [switch]$Force
 )
 
+<#
+.SYNOPSIS
+Resolve the Python executable used by Atlaso's checked-in validation tools.
+#>
+function Resolve-AtlasoPythonPath {
+    $commandName = if ($IsWindows) { 'python' } else { 'python3' }
+    $python = Get-Command $commandName -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $python) {
+        throw "$commandName was not found. Canonical Atlaso artifact validation is mandatory."
+    }
+    return $python.Source
+}
+
 $ErrorActionPreference = 'Stop'
 if ($env:OP_SERVICE_ACCOUNT_TOKEN) {
     throw 'OP_SERVICE_ACCOUNT_TOKEN must not be supplied by the caller; use -OnePasswordServiceAccountTokenFile.'
@@ -127,11 +142,23 @@ if ($env:OP_SERVICE_ACCOUNT_TOKEN) {
 if ($Release -and $Prerelease) {
     throw '-Release and -Prerelease are mutually exclusive publishing modes.'
 }
+if (-not $IsWindows -and -not $IsLinux) {
+    throw 'VMware OVF export is supported on Windows and Linux.'
+}
+if ($IsLinux) {
+    if (-not $ProtectedExport -or -not $NoOva -or -not $VirtualizationSourceMetadata) {
+        throw 'Linux supports only -ProtectedExport with -NoOva and verified -VirtualizationSourceMetadata.'
+    }
+    if ($Release -or $Prerelease -or $CandidateOnly -or $Force -or [string]::IsNullOrWhiteSpace($OutputDirectory)) {
+        throw 'Linux OVF export requires a new explicit output directory and does not publish or replace assets.'
+    }
+}
 
-$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
+$repoRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../..')).Path
+$python = Resolve-AtlasoPythonPath
 $powerCliRefreshArguments = @((Join-Path $repoRoot 'scripts/update_powercli_lock.py'), '--before-build')
 if ($Release -or $Prerelease -or $ProtectedExport) { $powerCliRefreshArguments += '--check' }
-& python @powerCliRefreshArguments
+& $python @powerCliRefreshArguments
 if ($LASTEXITCODE -ne 0) {
     throw 'PowerCLI refresh did not admit the export. Follow the refresh diagnostic, then rebuild and rerun.'
 }
@@ -198,7 +225,7 @@ function Resolve-OvfToolPath {
 
     if ($Path) {
         $candidate = if (Test-Path -LiteralPath $Path -PathType Container) {
-            Join-Path $Path 'ovftool.exe'
+            Join-Path $Path $(if ($IsWindows) { 'ovftool.exe' } else { 'ovftool' })
         }
         else {
             $Path
@@ -220,11 +247,94 @@ function Resolve-OvfToolPath {
         }
     }
 
-    $command = Get-Command ovftool -ErrorAction SilentlyContinue
+    $command = Get-Command ovftool -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($command) {
         return $command.Source
     }
     throw 'ovftool was not found. Install VMware Workstation or pass -OvfToolPath.'
+}
+
+<#
+.SYNOPSIS
+Create an empty Linux OVF output directory without following links or replacing existing output.
+
+.PARAMETER RepoRoot
+The checked Atlaso source root that must remain outside the export directory.
+.PARAMETER OutputDirectory
+The caller-selected absent directory that will contain this export.
+#>
+function New-AtlasoLinuxOvfOutputDirectory {
+    param(
+        [Parameter(Mandatory = $true)][string]$RepoRoot,
+        [Parameter(Mandatory = $true)][string]$OutputDirectory
+    )
+
+    if ([string]::IsNullOrWhiteSpace($OutputDirectory) -or
+        -not [System.IO.Path]::IsPathFullyQualified($OutputDirectory)) {
+        throw 'Linux OVF export requires an absolute output directory.'
+    }
+    $target = [System.IO.Path]::GetFullPath($OutputDirectory)
+    $source = (Resolve-Path -LiteralPath $RepoRoot -ErrorAction Stop).Path
+    $relativePath = [System.IO.Path]::GetRelativePath($source, $target)
+    if (-not [System.IO.Path]::IsPathRooted($relativePath) -and
+        $relativePath -ne '..' -and
+        -not $relativePath.StartsWith("..$([System.IO.Path]::DirectorySeparatorChar)", [System.StringComparison]::Ordinal) -and
+        -not $relativePath.StartsWith("..$([System.IO.Path]::AltDirectorySeparatorChar)", [System.StringComparison]::Ordinal)) {
+        throw 'Linux OVF output must be outside the checked source checkout.'
+    }
+
+    if ([System.IO.Directory]::Exists($target) -or [System.IO.File]::Exists($target)) {
+        throw "Linux OVF output already exists and is preserved: $target"
+    }
+    $parent = [System.IO.Path]::GetDirectoryName($target)
+    if ([string]::IsNullOrWhiteSpace($parent) -or -not [System.IO.Directory]::Exists($parent)) {
+        throw "Linux OVF output parent must be an existing ordinary directory: $parent"
+    }
+    $cursor = [System.IO.Path]::GetFullPath($parent)
+    while ($true) {
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+        if (-not $item.PSIsContainer -or
+            ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "Linux OVF output path contains a link or non-directory: $cursor"
+        }
+        if ($cursor -eq [System.IO.Path]::GetPathRoot($cursor)) {
+            break
+        }
+        $cursor = [System.IO.Path]::GetDirectoryName($cursor)
+        if ([string]::IsNullOrWhiteSpace($cursor)) {
+            throw 'Linux OVF output parent chain could not be resolved.'
+        }
+    }
+    $parentIdentity = Get-AtlasoVmwareSourcePathIdentity -Path $parent -Description 'Linux OVF output parent'
+
+    $mkdir = Get-Command mkdir -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $mkdir.Source
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in @('--', $target)) { [void]$startInfo.ArgumentList.Add($argument) }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        if ((Get-AtlasoVmwareSourcePathIdentity -Path $parent -Description 'Linux OVF output parent') -cne $parentIdentity) {
+            throw 'Linux OVF output parent identity changed before creation; existing paths are preserved.'
+        }
+        [void]$process.Start()
+        $standardOutput = $process.StandardOutput.ReadToEnd()
+        $standardError = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0 -or -not [System.IO.Directory]::Exists($target)) {
+            throw "Linux OVF output directory could not be created. Existing paths are preserved: $target"
+        }
+        if ((Get-AtlasoVmwareSourcePathIdentity -Path $parent -Description 'Linux OVF output parent') -cne $parentIdentity) {
+            throw 'Linux OVF output parent identity changed during creation; the created output is preserved.'
+        }
+        return (Resolve-Path -LiteralPath $target -ErrorAction Stop).Path
+    }
+    finally {
+        $process.Dispose()
+    }
 }
 
 <#
@@ -335,12 +445,9 @@ function Resolve-AtlasoReleaseTag {
         [switch]$Prerelease
     )
 
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $python) {
-        throw 'python was not found. Release publication requires the checked-out Atlaso version metadata.'
-    }
-    $versionScript = Join-Path $RepoRoot 'scripts\version.py'
-    $version = [string](& $python.Source $versionScript get --root $RepoRoot)
+    $python = Resolve-AtlasoPythonPath
+    $versionScript = Join-Path $RepoRoot 'scripts/version.py'
+    $version = [string](& $python $versionScript get --root $RepoRoot)
     $version = $version.Trim()
     if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') {
         throw 'Could not resolve the synchronized Atlaso release version from the checked-out repository metadata.'
@@ -1349,8 +1456,8 @@ Normalized OVF descriptor whose payload references are recorded.
 Exact clean source commit from VMware build provenance.
 .PARAMETER TemplateContract
 Completed source-template construction contract.
-.PARAMETER VirtualizationSourceMetadata
-Optional verified software-release source metadata bound into the OVA.
+.PARAMETER SoftwareSource
+Verified software-release metadata already matched to this template, when available.
 #>
 function Write-AtlasoOvaProvenance {
     param(
@@ -1358,7 +1465,7 @@ function Write-AtlasoOvaProvenance {
         [Parameter(Mandatory = $true)][string]$OvfPath,
         [Parameter(Mandatory = $true)][string]$SourceCommit,
         [Parameter(Mandatory = $true)][psobject]$TemplateContract,
-        [string]$VirtualizationSourceMetadata = ''
+        [psobject]$SoftwareSource
     )
 
     if ($SourceCommit -notmatch '^[0-9a-f]{40}$') {
@@ -1440,13 +1547,8 @@ function Write-AtlasoOvaProvenance {
         }
         payloads        = @($payloads)
     }
-    if ($VirtualizationSourceMetadata) {
-        $sourceItem = Get-Item -LiteralPath $VirtualizationSourceMetadata -ErrorAction Stop
-        if (($sourceItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw 'Virtualization source metadata must be an ordinary file.'
-        }
-        $source = Get-Content -LiteralPath $sourceItem.FullName -Raw | ConvertFrom-Json
-        Assert-AtlasoTemplateSoftwareIdentity -TemplateContract $TemplateContract -SoftwareSource $source
+    if ($null -ne $SoftwareSource) {
+        $source = $SoftwareSource
         if ($source.schema_version -ne 1 -or
             $source.kind -ne 'atlaso-virtualization-source' -or
             $source.version -ne $provenance.product_version -or
@@ -1489,11 +1591,8 @@ function Assert-AtlasoCanonicalOvf {
         [Parameter(Mandatory = $true)][string]$OvfPath
     )
 
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $python) {
-        throw 'python was not found. Canonical OVF validation is mandatory.'
-    }
-    $output = @(& $python.Source (Join-Path $RepoRoot 'scripts\virtualization\validate_ova.py') `
+    $python = Resolve-AtlasoPythonPath
+    $output = @(& $python (Join-Path $RepoRoot 'scripts/virtualization/validate_ova.py') `
             '--ovf' $OvfPath 2>&1)
     if ($LASTEXITCODE -ne 0) {
         $tail = @($output | Select-Object -Last 20) -join [Environment]::NewLine
@@ -1515,14 +1614,11 @@ function Assert-AtlasoCanonicalOva {
         [Parameter(Mandatory = $true)][string]$OvaPath
     )
 
-    $python = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $python) {
-        throw 'python was not found. Canonical OVA validation is mandatory.'
-    }
+    $python = Resolve-AtlasoPythonPath
     $validationRoot = Join-Path (Split-Path -Parent $OvaPath) ('.ova-validation-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $validationRoot | Out-Null
     try {
-        $output = @(& $python.Source (Join-Path $RepoRoot 'scripts\virtualization\validate_ova.py') `
+        $output = @(& $python (Join-Path $RepoRoot 'scripts/virtualization/validate_ova.py') `
                 $OvaPath '--extract-directory' $validationRoot 2>&1)
         if ($LASTEXITCODE -ne 0) {
             $tail = @($output | Select-Object -Last 20) -join [Environment]::NewLine
@@ -1842,24 +1938,50 @@ if ([string]::IsNullOrWhiteSpace($SourceVmxPath)) {
     throw 'Low-level OVF export requires an explicit -SourceVmxPath with verified builder provenance.'
 }
 $resolvedSourceVmx = (Resolve-Path -LiteralPath $SourceVmxPath).Path
+$sourceVmxIdentity = ''
+$sourceDirectoryIdentity = ''
+if ($IsLinux) {
+    $sourceVmxIdentity = Get-AtlasoVmwareSourcePathIdentity -Path $resolvedSourceVmx -Description 'source template VMX'
+    $sourceDirectoryIdentity = Get-AtlasoVmwareSourcePathIdentity -Path (Split-Path -Parent $resolvedSourceVmx) -Description 'source template directory'
+}
 Assert-AtlasoTemplatePoweredOff -VmxPath $resolvedSourceVmx
 $releaseTag = ''
 $buildProvenance = $null
+$softwareSource = $null
+if ($VirtualizationSourceMetadata) {
+    if ($IsLinux) {
+        [void](Get-AtlasoVmwareSourcePathIdentity -Path $VirtualizationSourceMetadata -Description 'virtualization source metadata')
+    }
+    $sourceItem = Get-Item -LiteralPath $VirtualizationSourceMetadata -ErrorAction Stop
+    if ($sourceItem.PSIsContainer -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        throw 'Virtualization source metadata must be an ordinary file.'
+    }
+    $softwareSource = Get-Content -LiteralPath $sourceItem.FullName -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+}
 if ($publishReleaseAssets) {
     $releaseTag = Resolve-AtlasoReleaseTag -RepoRoot $repoRoot -Prerelease:$Prerelease
     $buildProvenance = Assert-AtlasoReleaseProvenance -RepoRoot $repoRoot -Tag $releaseTag -SourceVmxPath $resolvedSourceVmx
 }
 else {
-    $buildProvenance = Assert-AtlasoVmwarePayloadProvenance -VmxPath $resolvedSourceVmx -RequireTemplate
+    if ($IsLinux) {
+        if ($null -eq $softwareSource -or $softwareSource.schema_version -ne 1 -or
+            $softwareSource.kind -ne 'atlaso-virtualization-source' -or
+            [string]$softwareSource.source_commit -notmatch '^[0-9a-f]{40}$') {
+            throw 'Linux OVF export requires verified Atlaso virtualization source metadata.'
+        }
+        $buildProvenance = Assert-AtlasoVmwarePayloadProvenance `
+            -VmxPath $resolvedSourceVmx `
+            -ExpectedSourceCommit ([string]$softwareSource.source_commit) `
+            -RequireTemplate `
+            -RequireReleaseBuilder
+    }
+    else {
+        $buildProvenance = Assert-AtlasoVmwarePayloadProvenance -VmxPath $resolvedSourceVmx -RequireTemplate
+    }
 }
 $callerSpecifiedOutputDirectory = $PSBoundParameters.ContainsKey('OutputDirectory')
 if ($VirtualizationSourceMetadata) {
-    $sourceItem = Get-Item -LiteralPath $VirtualizationSourceMetadata -ErrorAction Stop
-    if ($sourceItem.PSIsContainer -or ($sourceItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw 'Virtualization source metadata must be an ordinary file.'
-    }
-    $exportSource = Get-Content -LiteralPath $sourceItem.FullName -Raw | ConvertFrom-Json
-    Assert-AtlasoTemplateSoftwareIdentity -TemplateContract $buildProvenance.template_contract -SoftwareSource $exportSource
+    Assert-AtlasoTemplateSoftwareIdentity -TemplateContract $buildProvenance.template_contract -SoftwareSource $softwareSource
 }
 $outputPlan = Resolve-AtlasoOvfOutputPlan `
     -RepoRoot $repoRoot `
@@ -1874,8 +1996,15 @@ Import-Module (Join-Path $PSScriptRoot '../virtualization/Atlaso.StorageCapacity
 Assert-AtlasoStorageCapacity -Stage 'OVF export' -Components @(
     [pscustomobject]@{ Path=$resolvedOutputDirectory; Name='payload export and OVA staging'; Bytes=68GB }
 )
-Clear-AtlasoOvfOutputDirectory -OutputPlan $outputPlan -Release:$publishReleaseAssets -Force:$Force
-New-Item -ItemType Directory -Force -Path $resolvedOutputDirectory | Out-Null
+if ($IsWindows) {
+    Clear-AtlasoOvfOutputDirectory -OutputPlan $outputPlan -Release:$publishReleaseAssets -Force:$Force
+    New-Item -ItemType Directory -Force -Path $resolvedOutputDirectory | Out-Null
+}
+else {
+    $resolvedOutputDirectory = New-AtlasoLinuxOvfOutputDirectory `
+        -RepoRoot $repoRoot `
+        -OutputDirectory $resolvedOutputDirectory
+}
 
 Assert-AtlasoTemplatePoweredOff -VmxPath $resolvedSourceVmx
 & $resolvedOvfTool --acceptAllEulas $resolvedSourceVmx $resolvedOutputDirectory
@@ -1885,6 +2014,12 @@ if ($LASTEXITCODE -ne 0) {
 
 $null = Assert-AtlasoVmwarePayloadProvenance -VmxPath $resolvedSourceVmx -RequireTemplate
 Assert-AtlasoTemplatePoweredOff -VmxPath $resolvedSourceVmx
+if ($IsLinux -and (
+        (Get-AtlasoVmwareSourcePathIdentity -Path $resolvedSourceVmx -Description 'source template VMX') -cne $sourceVmxIdentity -or
+        (Get-AtlasoVmwareSourcePathIdentity -Path (Split-Path -Parent $resolvedSourceVmx) -Description 'source template directory') -cne $sourceDirectoryIdentity
+    )) {
+    throw 'The source template identity changed during export; output was preserved for investigation.'
+}
 $ovfPath = Get-OvfDescriptorPath -OutputDirectory $resolvedOutputDirectory
 $ovfPackageDirectory = Split-Path -Parent $ovfPath
 Add-AtlasoOvfProperties -OvfPath $ovfPath -Name $Name
@@ -1896,7 +2031,7 @@ $provenancePath = Write-AtlasoOvaProvenance `
     -OvfPath $ovfPath `
     -TemplateContract $buildProvenance.template_contract `
     -SourceCommit ([string]$buildProvenance.source_commit) `
-    -VirtualizationSourceMetadata $VirtualizationSourceMetadata
+    -SoftwareSource $softwareSource
 $manifestPath = Update-OvfManifest -OvfDirectory $ovfPackageDirectory
 
 $ovaPath = ''
