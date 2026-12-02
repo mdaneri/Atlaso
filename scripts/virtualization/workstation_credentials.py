@@ -49,7 +49,13 @@ class BuildPasswords:
 
 
 def _make_password(variables: Iterable[EnvironmentVariable], name: str, nonce: bytes) -> str:
-    """Derive one disposable password using the selected concealed Environment value."""
+    """Derive one disposable password using the selected concealed Environment value.
+
+    Args:
+        variables: Variables returned by the pinned Environment.
+        name: Exact concealed variable name.
+        nonce: Fresh bytes that separate one build from another.
+    """
     matches = [variable for variable in variables if variable.name == name]
     if len(matches) != 1 or not matches[0].masked or not matches[0].value:
         raise CredentialError("A required 1Password build variable is missing, duplicated, or visible.")
@@ -60,7 +66,12 @@ def _make_password(variables: Iterable[EnvironmentVariable], name: str, nonce: b
 
 
 async def _retrieve(token: str, selector: str) -> BuildPasswords:
-    """Authenticate and derive credentials without displaying SDK errors or raw values."""
+    """Authenticate and derive credentials without displaying SDK errors or raw values.
+
+    Args:
+        token: Protected 1Password service-account token.
+        selector: Opaque selector for the pinned Installer CI Environment.
+    """
     try:
         from onepassword import Client
     except ImportError:

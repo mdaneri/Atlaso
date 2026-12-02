@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from scripts.virtualization import validate_ova as validator
+from scripts.virtualization import workstation_export as workstation
 
 OVFTOOL_FIXTURE = Path("tests/fixtures/virtualization/ovftool-secure-boot-disabled.ovf")
 
@@ -520,7 +521,11 @@ def test_local_ova_refuses_case_alias_before_extraction(tmp_path: Path) -> None:
     assert not list(output.iterdir())
 
 def test_flat_ovf_package_uses_the_same_manifest_and_payload_contract(tmp_path: Path) -> None:
-    """Verify the five-file OVF artifact and refuse any changed payload."""
+    """Verify the five-file OVF artifact and refuse any changed payload.
+
+    Args:
+        tmp_path: Isolated directory for the synthetic flat OVF package.
+    """
     for file, content in _members().items():
         (tmp_path / file).write_bytes(content)
     result = validator.validate_ovf_package(tmp_path)
@@ -529,3 +534,67 @@ def test_flat_ovf_package_uses_the_same_manifest_and_payload_contract(tmp_path: 
     (tmp_path / "system.vmdk").write_bytes(b"corrupt")
     with pytest.raises(validator.OvaValidationError, match="manifest verification failed"):
         validator.validate_ovf_package(tmp_path)
+
+
+@pytest.mark.parametrize("changed_disk", [False, True])
+def test_linux_ovf_smoke_binds_power_on_vmx_rewrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_disk: bool) -> None:
+    """Accept an ordinary VMX rewrite and refuse a changed disk before shutdown.
+
+    Args:
+        tmp_path: Owned location for the synthetic Workstation import.
+        monkeypatch: Fixture for the Workstation provider calls.
+        changed_disk: Whether startup changes the imported disk reference.
+    """
+    running: list[Path] = []
+    stopped: list[Path] = []
+
+    def command(args: list[str], *_: object, cwd: Path) -> None:
+        """Model the native OVF import and Workstation shutdown.
+
+        Args:
+            args: Expected executable and arguments.
+            *_: Unused stage description and deadline.
+            cwd: Exact synthetic import directory.
+        """
+        if args[0] == "ovftool":
+            vmx = Path(args[-1])
+            (cwd / "original.vmdk").touch()
+            (cwd / "other.vmdk").touch()
+            vmx.write_text('displayName = "fixture"\nscsi0:0.fileName = "original.vmdk"\n', encoding="utf-8")
+        else:
+            vmx = Path(args[-2])
+            assert args[-1] == "soft"
+            assert running == [vmx]
+            running.remove(vmx)
+            stopped.append(vmx)
+
+    def start(args: list[str], **_: object) -> None:
+        """Replace the VMX at startup to model Workstation's normal atomic rewrite.
+
+        Args:
+            args: Native start command with the exact import path.
+            **_: Unused subprocess options.
+        """
+        vmx = Path(args[-2])
+        content = vmx.read_text(encoding="utf-8")
+        if changed_disk:
+            content = content.replace("original.vmdk", "other.vmdk")
+        replacement = vmx.with_suffix(".rewrite")
+        replacement.write_text(content + 'uuid.bios = "synthetic"\n', encoding="utf-8")
+        replacement.replace(vmx)
+        running.append(vmx)
+
+    monkeypatch.setattr(workstation, "_run", command)
+    monkeypatch.setattr(workstation, "_running_vms", lambda: list(running))
+    monkeypatch.setattr(workstation, "_verify_tools", lambda _: None)
+    monkeypatch.setattr(workstation, "_prove_stopped", lambda _: None)
+    monkeypatch.setattr(workstation.subprocess, "run", start)
+    directory = tmp_path / "smoke"
+
+    if changed_disk:
+        with pytest.raises(workstation.WorkstationBuildError, match="no longer matches its imported identity"):
+            workstation._smoke_import(directory, tmp_path / "fixture.ovf", tmp_path)
+        assert not stopped
+    else:
+        workstation._smoke_import(directory, tmp_path / "fixture.ovf", tmp_path)
+        assert stopped == [directory / "Atlaso-OVF-Smoke.vmx"]

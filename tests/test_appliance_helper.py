@@ -182,7 +182,11 @@ def test_update_status_include_uses_a_non_rewriting_named_location(monkeypatch):
 
 @pytest.mark.parametrize("https_enabled", [False, True])
 def test_management_nginx_renders_a_branded_502_on_the_proxy_listener(https_enabled):
-    """Attach the offline fallback to the management proxy and retain the redirect listener."""
+    """Attach the offline fallback to the management proxy and retain the redirect listener.
+
+    Args:
+        https_enabled: Whether the management proxy uses HTTPS with a separate HTTP redirect.
+    """
     helper = load_helper_module()
     site = helper._management_nginx_config(
         {"fqdn": "atlaso.example.test", "management_https_enabled": https_enabled},
@@ -203,7 +207,12 @@ def test_management_nginx_renders_a_branded_502_on_the_proxy_listener(https_enab
 
 
 def test_status_pages_embed_the_logo_from_the_installed_wheel(monkeypatch, tmp_path):
-    """Read the brand asset without importing the application or contacting its upstream."""
+    """Read the brand asset without importing the application or contacting its upstream.
+
+    Args:
+        monkeypatch: Point the helper at the simulated installed package.
+        tmp_path: Temporary directory for the helper path and simulated wheel installation.
+    """
     helper = load_helper_module()
     source = HELPER_PATH.parents[2] / "atlaso"
     logo_path = Path("app/static/brand/atlaso-logo-horizontal-dark.svg")

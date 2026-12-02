@@ -44,7 +44,11 @@ class WorkstationProcessError(WorkstationBuildError):
 
 
 def _private_directory(path: Path) -> Path:
-    """Require a real, runner-owned directory under the configured build root."""
+    """Require a real, runner-owned directory under the configured build root.
+
+    Args:
+        path: Candidate builder-owned state directory.
+    """
     if not path.is_absolute() or path.resolve(strict=True) != path:
         raise WorkstationBuildError("The Workstation build directory must be an absolute ordinary path.")
     meta = path.stat()
@@ -54,7 +58,12 @@ def _private_directory(path: Path) -> Path:
 
 
 def _hash(path: Path, algorithm: str) -> str:
-    """Hash an ordinary build input."""
+    """Hash an ordinary build input.
+
+    Args:
+        path: Ordinary input file.
+        algorithm: Hash algorithm used by the input contract.
+    """
     if path.is_symlink() or not path.is_file():
         raise WorkstationBuildError("One required Workstation build input is unavailable.")
     with path.open("rb") as stream:
@@ -62,7 +71,12 @@ def _hash(path: Path, algorithm: str) -> str:
 
 
 def _new_json(path: Path, payload: dict[str, Any]) -> None:
-    """Write one invocation-owned file without following or overwriting an existing path."""
+    """Write one invocation-owned file without following or overwriting an existing path.
+
+    Args:
+        path: New file in the invocation-owned directory.
+        payload: JSON data to serialize.
+    """
     with path.open("x", encoding="utf-8") as stream:
         json.dump(payload, stream)
         stream.write("\n")
@@ -71,7 +85,11 @@ def _new_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _group_alive(pid: int) -> bool:
-    """Check whether the exact process group still exists."""
+    """Check whether the exact process group still exists.
+
+    Args:
+        pid: Leader ID for the owned native process group.
+    """
     try:
         os.killpg(pid, 0)
     except ProcessLookupError:
@@ -80,7 +98,11 @@ def _group_alive(pid: int) -> bool:
 
 
 def _terminate_group(process: subprocess.Popen[bytes]) -> None:
-    """Terminate the exact process session and verify that it released its children."""
+    """Terminate the exact process session and verify that it released its children.
+
+    Args:
+        process: Native process that owns the group to terminate.
+    """
     for sig in (signal.SIGTERM, signal.SIGKILL):
         if not _group_alive(process.pid):
             return
@@ -100,7 +122,15 @@ def _terminate_group(process: subprocess.Popen[bytes]) -> None:
 def _run(
     command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None
 ) -> None:
-    """Bound a native command without copying its potentially sensitive output to Actions."""
+    """Bound a native command without copying its potentially sensitive output to Actions.
+
+    Args:
+        command: Executable and arguments to run.
+        stage: Fixed stage label used for progress and errors.
+        seconds: Timeout for the native command.
+        cwd: Invocation-owned working directory.
+        env: Optional explicit child environment.
+    """
     print(stage, flush=True)
     with subprocess.Popen(
         command,
@@ -124,7 +154,11 @@ def _run(
 
 
 def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
-    """Render the Photon installer contract for the two canonical SCSI payload disks."""
+    """Render the Photon installer contract for the two canonical SCSI payload disks.
+
+    Args:
+        passwords: Disposable credentials for the template build.
+    """
     login = base64.b64encode(f"atlaso-build:{passwords.root}\n".encode("ascii")).decode("ascii")
     return {
         "hostname": "atlaso",
@@ -163,7 +197,13 @@ def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
 
 
 def _prepare_iso(state: Path, private: Path, passwords: BuildPasswords) -> Path:
-    """Verify the pinned Photon boot ISO and use the existing kickstart remasterer."""
+    """Verify the pinned Photon boot ISO and use the existing kickstart remasterer.
+
+    Args:
+        state: Invocation-owned state directory.
+        private: Directory for disposable installer media.
+        passwords: Disposable credentials to embed in the installer.
+    """
     original = state / "photon.iso"
     _run(
         [
@@ -201,7 +241,11 @@ def _running_vms() -> list[Path]:
 
 
 def _prove_stopped(vmx: Path) -> None:
-    """Prove that the exact source VM is off and has no retained VMware locks."""
+    """Prove that the exact source VM is off and has no retained VMware locks.
+
+    Args:
+        vmx: Exact source VM configuration path.
+    """
     if any(path.resolve() == vmx for path in _running_vms()):
         raise WorkstationBuildError("The owned Workstation template is still running.")
     if vmx.is_symlink() or not vmx.is_file() or any(vmx.parent.glob("*.lck")):
@@ -210,7 +254,11 @@ def _prove_stopped(vmx: Path) -> None:
 
 
 def _inventory(root: Path) -> dict[str, str | int]:
-    """Compute the canonical path, length, and hash inventory of the release snapshot."""
+    """Compute the canonical path, length, and hash inventory of the release snapshot.
+
+    Args:
+        root: Verified source snapshot root.
+    """
     records = []
     for path in root.rglob("*"):
         if path.is_symlink():
@@ -224,7 +272,14 @@ def _inventory(root: Path) -> dict[str, str | int]:
 
 
 def _write_provenance(vmx: Path, software: dict, snapshot: dict, run_id: int) -> None:
-    """Record the checked source and template bytes in the canonical schema."""
+    """Record the checked source and template bytes in the canonical schema.
+
+    Args:
+        vmx: Exact completed template configuration.
+        software: Verified software release record.
+        snapshot: Verified source snapshot inventory.
+        run_id: Originating GitHub run ID.
+    """
     layout = subprocess.check_output(
         [
             "pwsh", "-NoProfile", "-File", str(TOOL_ROOT / "scripts/windows/vmware/read-linux-template-payload.ps1"),
@@ -257,7 +312,12 @@ def _write_provenance(vmx: Path, software: dict, snapshot: dict, run_id: int) ->
         "payload_disks": json.loads(layout),
     })
 def build(state: Path, run_id: int) -> Path:
-    """Build a fresh, powered-off Workstation template from an admitted signed release."""
+    """Build a fresh, powered-off Workstation template from an admitted signed release.
+
+    Args:
+        state: Invocation-owned build state with the admitted release.
+        run_id: Originating GitHub run ID.
+    """
     state = _private_directory(state)
     if run_id <= 0 or shutil.disk_usage(state).free < 140 * GIB:
         raise WorkstationBuildError("An Actions run identity and at least 140 GiB of free build space are required.")

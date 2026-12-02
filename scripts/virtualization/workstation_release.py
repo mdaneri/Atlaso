@@ -19,7 +19,12 @@ TRUST_KEY = "image/common/update-trust/atlaso-release-2026-01.pem"
 
 
 def _git(repository: Path, *command: str) -> str:
-    """Run Git against the exact release mirror."""
+    """Run Git against the exact release mirror.
+
+    Args:
+        repository: Path to the invocation-owned Git mirror.
+        *command: Git arguments for the requested operation.
+    """
     return subprocess.check_output(
         ["git", f"--git-dir={repository}", *command],
         text=True,
@@ -28,7 +33,13 @@ def _git(repository: Path, *command: str) -> str:
 
 
 def _fetch_assets(tag: str, version: str, destination: Path) -> tuple[Path, Path, Path]:
-    """Fetch the three required artifacts before signature and digest validation."""
+    """Fetch the three required artifacts before signature and digest validation.
+
+    Args:
+        tag: Exact published Atlaso tag.
+        version: Selected software version without the tag prefix.
+        destination: Invocation-owned asset download directory.
+    """
     manifest = destination / "release-manifest.json"
     signature = destination / "release-manifest.json.sig"
     bundle = destination / f"atlaso-appliance-{version}.tar.gz"
@@ -46,7 +57,13 @@ def _fetch_assets(tag: str, version: str, destination: Path) -> tuple[Path, Path
 
 
 def _archive(repository: Path, commit: str, destination: Path) -> None:
-    """Stage the exact committed source tree without enabling checkout hooks."""
+    """Stage the exact committed source tree without enabling checkout hooks.
+
+    Args:
+        repository: Verified release Git mirror.
+        commit: Exact source commit to export.
+        destination: New source snapshot directory.
+    """
     archive_path = destination.parent / "source.tar"
     try:
         _git(repository, "archive", "--format=tar", f"--output={archive_path}", commit)
@@ -57,7 +74,13 @@ def _archive(repository: Path, commit: str, destination: Path) -> None:
 
 
 def stage(tag: str, trust_root: Path, state: Path) -> dict:
-    """Authenticate the release and prepare its exact provisioning source and software."""
+    """Authenticate the release and prepare its exact provisioning source and software.
+
+    Args:
+        tag: Published release tag selected for the build.
+        trust_root: Checked source root containing the release trust key.
+        state: Empty invocation-owned state directory.
+    """
     if RELEASE_TAG.fullmatch(tag) is None:
         raise ValueError("Select a full Atlaso release tag with the form vX.Y.Z.")
     if state.is_symlink() or not state.is_dir() or any(state.iterdir()):

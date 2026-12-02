@@ -450,7 +450,11 @@ def validate_local_ova(
 
 
 def validate_ovf_package(directory: Path) -> dict[str, Any]:
-    """Validate the five ordinary files in a deployable VMware OVF package."""
+    """Validate the five ordinary files in a deployable VMware OVF package.
+
+    Args:
+        directory: Directory containing the complete flat OVF package.
+    """
     if directory.is_symlink() or not directory.is_dir():
         raise OvaValidationError("OVF package must be an ordinary directory.")
     files = list(directory.iterdir())
@@ -462,7 +466,12 @@ def validate_ovf_package(directory: Path) -> dict[str, Any]:
 
 
 def _validate_package(extraction_directory: Path, names: list[str]) -> dict[str, Any]:
-    """Validate OVF, manifest, disks, and provenance with or without an OVA container."""
+    """Validate OVF, manifest, disks, and provenance with or without an OVA container.
+
+    Args:
+        extraction_directory: Directory containing the OVF package members.
+        names: Exact member filenames to validate.
+    """
     ovf_names = [name for name in names if name.lower().endswith(".ovf")]
     manifest_names = [name for name in names if name.lower().endswith(".mf")]
     vmdk_names = [name for name in names if name.lower().endswith(".vmdk")]

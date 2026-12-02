@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import re
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -23,10 +24,19 @@ from scripts.virtualization.workstation_image import (
 from scripts.virtualization.workstation_release import RELEASE_TAG
 
 CONNECT_AT_BOOT = re.compile(r"^\s*ethernet[01]\.startConnected\s*=", re.IGNORECASE)
+SMOKE_IDENTITY_FIELD = re.compile(
+    r'^\s*(displayName|scsi[0-9]+:[0-9]+\.fileName|ethernet[01]\.startConnected)\s*=\s*"([^"]+)"\s*$',
+    re.IGNORECASE,
+)
 
 
 def _assert_path(state: Path, run_id: int) -> Path:
-    """Verify the original action identity and exact builder VMX before export."""
+    """Verify the original action identity and exact builder VMX before export.
+
+    Args:
+        state: Directory holding the invocation's build intent.
+        run_id: GitHub run ID that created the owned builder.
+    """
     intent = json.loads((state / "build-intent.json").read_text(encoding="utf-8"))
     vmx = Path(intent["vmx"])
     if (
@@ -41,7 +51,11 @@ def _assert_path(state: Path, run_id: int) -> Path:
 
 
 def _verify_tools(vmx: Path) -> None:
-    """Wait for the imported guest to boot far enough to start native VMware Tools."""
+    """Wait for the imported guest to boot far enough to start native VMware Tools.
+
+    Args:
+        vmx: Exact imported VM configuration path.
+    """
     deadline = time.monotonic() + 420
     while time.monotonic() < deadline:
         result = subprocess.run(
@@ -59,9 +73,65 @@ def _verify_tools(vmx: Path) -> None:
     raise WorkstationBuildError("The imported guest did not report running VMware Tools by the boot deadline.")
 
 
+def _smoke_identity(vmx: Path, owner: tuple[int, int]) -> tuple[tuple[int, int], dict[str, str]]:
+    """Bind an ordinary VMX and its stable configuration to the imported guest directory.
+
+    Args:
+        vmx: Exact VMX from the original smoke import.
+        owner: Original device and inode of the smoke directory.
+    """
+    directory = vmx.parent.lstat()
+    current = vmx.lstat()
+    if (
+        (directory.st_dev, directory.st_ino) != owner
+        or not stat.S_ISDIR(directory.st_mode)
+        or not stat.S_ISREG(current.st_mode)
+        or current.st_nlink != 1
+        or vmx.resolve(strict=True) != vmx
+    ):
+        raise WorkstationBuildError("The smoke VMX or its owning directory changed unexpectedly.")
+
+    identity = (current.st_dev, current.st_ino)
+    settings: dict[str, str] = {}
+    for line in vmx.read_text(encoding="utf-8").splitlines():
+        match = SMOKE_IDENTITY_FIELD.fullmatch(line)
+        if match is None:
+            continue
+        key, value = match.groups()
+        key = key.lower()
+        if key in settings:
+            raise WorkstationBuildError("The smoke VMX has ambiguous identity fields.")
+        if key.startswith("scsi"):
+            disk = (vmx.parent / value).resolve(strict=True)
+            if disk.parent != vmx.parent or not disk.is_file():
+                raise WorkstationBuildError("A smoke VM disk escaped the owned import directory.")
+            value = str(disk)
+        settings[key] = value.lower() if key.endswith(".startconnected") else value
+
+    after = vmx.lstat()
+    after_directory = vmx.parent.lstat()
+    if (
+        (after.st_dev, after.st_ino) != identity
+        or (after_directory.st_dev, after_directory.st_ino) != owner
+        or not settings.get("displayname")
+        or not any(key.startswith("scsi") for key in settings)
+        or any(settings.get(f"ethernet{index}.startconnected") != "false" for index in range(2))
+    ):
+        raise WorkstationBuildError("The smoke VMX identity or disconnected NIC configuration could not be verified.")
+    return identity, settings
+
+
 def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
-    """Import the exported descriptor and boot a separate VM with disconnected NICs."""
+    """Import the exported descriptor and boot a separate VM with disconnected NICs.
+
+    Args:
+        directory: New invocation-owned VM import directory.
+        descriptor: Validated OVF descriptor to import.
+        state: Build state directory for the smoke intent receipt.
+    """
     directory.mkdir(mode=0o700)
+    original_directory = directory.lstat()
+    owner = (original_directory.st_dev, original_directory.st_ino)
     vmx = directory / "Atlaso-OVF-Smoke.vmx"
     _new_json(state / "smoke-intent.json", {"vmx": str(vmx), "descriptor": str(descriptor)})
     _run(
@@ -77,7 +147,7 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
     with staged.open("x", encoding="utf-8") as sink:
         sink.write("\n".join(settings) + "\n")
     staged.replace(vmx)
-    original = vmx.stat()
+    _, imported_settings = _smoke_identity(vmx, owner)
     try:
         print("Boot the imported OVF in Workstation", flush=True)
         subprocess.run(
@@ -90,10 +160,16 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
         )
         _verify_tools(vmx)
     finally:
-        if any(path.resolve() == vmx for path in _running_vms()):
-            current = vmx.stat()
-            if vmx.is_symlink() or (current.st_dev, current.st_ino) != (original.st_dev, original.st_ino):
-                raise WorkstationBuildError("The smoke VMX changed identity. Preserve it for scoped verification.")
+        running = _running_vms()
+        matches = [path for path in running if path.resolve() == vmx]
+        if matches:
+            if matches != [vmx]:
+                raise WorkstationBuildError("Workstation did not identify one exact running smoke VM.")
+            # Workstation may replace the VMX while booting. Admit only the
+            # imported settings at the exact running provider path.
+            admitted = _smoke_identity(vmx, owner)
+            if admitted[1] != imported_settings or _running_vms().count(vmx) != 1 or _smoke_identity(vmx, owner) != admitted:
+                raise WorkstationBuildError("The running smoke VM no longer matches its imported identity.")
             _run(["vmrun", "-T", "ws", "stop", str(vmx), "soft"], "Shut down the verified smoke guest", 80, cwd=directory)
             deadline = time.monotonic() + 45
             while any(path.resolve() == vmx for path in _running_vms()) and time.monotonic() < deadline:
@@ -102,7 +178,12 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
 
 
 def produce(state: Path, run_id: int) -> Path:
-    """Validate and boot-smoke the complete descriptor, payload, manifest, and provenance."""
+    """Validate and boot-smoke the complete descriptor, payload, manifest, and provenance.
+
+    Args:
+        state: Invocation-owned directory with the admitted build artifacts.
+        run_id: Original GitHub run ID.
+    """
     state = _private_directory(state)
     if run_id <= 0:
         raise WorkstationBuildError("The OVF export requires the original GitHub run ID.")

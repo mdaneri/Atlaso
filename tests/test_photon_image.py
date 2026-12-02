@@ -2502,7 +2502,8 @@ def test_vmware_packer_requires_proven_builder_identity() -> None:
     assert wrapper.count("-ReleaseBuilder:$ReleaseBuilder `") >= 6
     assert wrapper.count("-LocalBuilder:$LocalBuilder `") == 7
     assert "RequireReleaseBuilder" in payload_module
-    assert export.count("-RequireReleaseBuilder") == 1
+    assert export.count("-RequireReleaseBuilder") == 2
+    assert "-ExpectedSourceCommit ([string]$softwareSource.source_commit)" in export
     # Initial retained-template admission adds a guard before allocation.
     assert release.count("-RequireReleaseBuilder") == 5
     build_invocation = wrapper.index("Invoke-AtlasoPhotonImageBuild `")
