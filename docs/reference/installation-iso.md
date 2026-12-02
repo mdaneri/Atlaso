@@ -70,9 +70,12 @@ The Atlaso deployment source comes from an immutable Git archive at the selected
 and inventories the signed software release, its exact application wheel, the locked CPython wheelhouse, shared
 provisioning inputs, PowerCLI modules, trust material, notices, firmware, and the signed offline Photon RPM repository.
 Dependency closure is resolved during authorized ISO preparation. Installation uses only the embedded repository.
-Shared provisioning explicitly installs `iproute2`, `iputils`, and `traceroute` for the console and network
-diagnostics, as required by the final package-state verifier. The complete captured RPM closure includes their
-dependencies. Starting with `v0.9.523`, media-free boot acceptance includes Ping and Traceroute against IPv4 and
+Shared provisioning installs `iproute2`, `iputils`, `traceroute`, `tcpdump`, `ethtool`, `bindutils`, `lsof`, and
+`strace` for [appliance diagnostics](../operate/network-diagnostics.md#diagnose-from-the-appliance-console). The
+complete captured RPM closure includes their dependencies. Final provisioning checks that these RPMs remain
+installed and runs `tcpdump --version`. When validating media that includes these packages, also run
+`tcpdump --version` from the installed system after booting without the ISO or network access.
+Starting with `v0.9.523`, media-free boot acceptance includes Ping and Traceroute against IPv4 and
 IPv6 loopback and a `localhost` lookup as the Atlaso service account.
 The base package selection also requires Photon's signed `iana-etc` package, which supplies `/etc/services`
 and `/etc/protocols`. NTPsec's local verification uses these databases to resolve standard service and protocol

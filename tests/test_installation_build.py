@@ -78,7 +78,9 @@ def test_repository_package_selection_contains_networking_runtime() -> None:
     """Capture the shared networking tools needed by diagnostics and the console."""
     repository = Path(__file__).resolve().parents[1]
 
-    assert {"iproute2", "iputils", "traceroute"} <= set(build.package_selection(repository))
+    assert {"iproute2", "iputils", "traceroute", "tcpdump", "ethtool", "bindutils", "lsof", "strace"} <= set(
+        build.package_selection(repository)
+    )
 
 
 @pytest.mark.parametrize(
