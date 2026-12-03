@@ -14,12 +14,69 @@ $script:AtlasoStorageVolumeResolver = {
         [hashtable]$Fixtures = $null
     )
 
-    $volume = Get-Volume -FilePath $Path
-    $volumeList = @($volume)
-    if ($volumeList.Count -ne 1) {
-        throw "Storage volume resolution must map path to exactly one volume: $Path"
+    if ($IsWindows) {
+        $volume = Get-Volume -FilePath $Path
+        $volumeList = @($volume)
+        if ($volumeList.Count -ne 1) {
+            throw "Storage volume resolution must map path to exactly one volume: $Path"
+        }
+        return $volumeList[0]
     }
-    return $volumeList[0]
+
+    $stat = Get-Command stat -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $stat.Source
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in @('-f', '--format=%a %S', '--', $Path)) {
+        [void]$startInfo.ArgumentList.Add($argument)
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        [void]$process.Start()
+        $standardOutput = $process.StandardOutput.ReadToEnd()
+        $standardError = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        if ($process.ExitCode -ne 0 -or
+            $standardOutput.Trim() -notmatch '^(?<available>\d+) (?<blockSize>\d+)$') {
+            throw "Linux filesystem identity and free capacity could not be resolved: $Path"
+        }
+        $availableBytes = [decimal]$Matches.available * [decimal]$Matches.blockSize
+        if ($availableBytes -gt [decimal][long]::MaxValue) {
+            throw "Linux filesystem capacity is outside the supported range: $Path"
+        }
+
+        $deviceArguments = @('-c', '%d', '--', $Path)
+        $deviceStartInfo = [System.Diagnostics.ProcessStartInfo]::new()
+        $deviceStartInfo.FileName = $stat.Source
+        $deviceStartInfo.UseShellExecute = $false
+        $deviceStartInfo.RedirectStandardOutput = $true
+        $deviceStartInfo.RedirectStandardError = $true
+        foreach ($argument in $deviceArguments) { [void]$deviceStartInfo.ArgumentList.Add($argument) }
+        $deviceProcess = [System.Diagnostics.Process]::new()
+        $deviceProcess.StartInfo = $deviceStartInfo
+        try {
+            [void]$deviceProcess.Start()
+            $deviceOutput = $deviceProcess.StandardOutput.ReadToEnd().Trim()
+            [void]$deviceProcess.StandardError.ReadToEnd()
+            $deviceProcess.WaitForExit()
+            if ($deviceProcess.ExitCode -ne 0 -or $deviceOutput -notmatch '^\d+$') {
+                throw "Linux filesystem device identity could not be resolved: $Path"
+            }
+        }
+        finally {
+            $deviceProcess.Dispose()
+        }
+        return [pscustomobject]@{
+            UniqueId = "linux-device:$deviceOutput"
+            SizeRemaining = [long]$availableBytes
+        }
+    }
+    finally {
+        $process.Dispose()
+    }
 }
 
 $script:AtlasoStorageVolumeFixtures = $null

@@ -315,6 +315,7 @@ def test_entry_point_refresh_admission(
         f"$ReleaseBuilder = ${str(release).lower()}; $Release = $ReleaseBuilder; $Prerelease = $false\n"
         f"$ProtectedExport = ${str(protected).lower()}\n"
         f"function python {{ Write-Output ('REFRESH ' + ($args -join ' ')); $global:LASTEXITCODE = {status} }}\n"
+        + ("function Resolve-AtlasoPythonPath { 'python' }\n" if entry == "export-ovf.ps1" else "")
         + hook
         + "\nWrite-Output 'ADMITTED'\n",
         encoding="utf-8",
