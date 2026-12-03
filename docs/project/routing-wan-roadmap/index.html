@@ -4413,7 +4413,7 @@ separate future work.</p>
 <p>The original v1 UI presented four wizard-backed collections: <strong>Static Routes</strong>, <strong>Routing Permissions</strong>, <strong>NAT</strong>, and
 <strong>WAN Policies</strong>. Static Routes define paths in the lab route table. Routing Permissions separately define forwarding
 between interface/VLAN networks. Add/edit changes are reviewed before one desired-state save, while ordinary Enabled
-state remains directly editable and generated route-role permissions remain read-only. A non-grid
+state remains directly editable and generated routing permission rows remain read-only. A non-grid
 <strong>Routing &amp; WAN Settings</strong> card provides independent global Routing, NAT, and WAN Simulation desired-state switches;
 all three are off on fresh install and factory reset.</p>
 <p>Atlaso has no <code>wan</code> interface role. The <code>wan</code> apply-unit name and WAN Simulation UI describe explicit routing, NAT, and
@@ -4426,8 +4426,8 @@ impairment behavior only; they must not be used as an interface classification.<
   family while preserving canonical <code>/0</code> API compatibility.</li>
 <li>Separate route tables for management and lab networks: management keeps its own default gateway, while non-management
   routes install into the lab route table.</li>
-<li>Routing permissions for lab forwarding. Route-role networks forward to other route-role networks by default; access
-  networks need explicit routing rules.</li>
+<li>Routing permissions for lab forwarding. Access-to-Access paths forward by default. Any distinct path involving a
+  Route-role network requires an explicit directed Allow.</li>
 <li>IPv4 outbound masquerade NAT rules rendered as the Atlaso-owned <code>table ip atlaso_nat</code>, with explicit inbound
   interface/VLAN membership and one distinct outbound target. Legacy unscoped rules remain saved but require review
   before enablement or active NAT apply.

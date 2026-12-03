@@ -5845,7 +5845,7 @@ exposed in v1; the design notes live in <code>docs/routing-wan-roadmap.md</code>
 Permissions</strong>. Static Routes, explicit Routing Permissions, and WAN Policies retain Tabulator browse grids
 but use the shared <code>resource_wizard(...)</code> structure and <code>createWizard(...)</code> behavior for reviewed add/edit flows.
 Wizard submission and direct Enabled changes update desired state only;
-they never invoke this helper or apply unit directly. Generated route-role permissions remain read-only.</p>
+they never invoke this helper or apply unit directly. Generated interface-role permissions remain read-only.</p>
 <p>Through <code>atlaso-helper wan validate|apply</code>, the helper validates staged routes, routing rules, WAN targets,
 and netem policy values only for their active global feature. The staged <code>[feature_settings]</code> section carries
 <code>routing_enabled</code> and <code>wan_simulation_enabled</code> while retaining every saved resource row. Routing on

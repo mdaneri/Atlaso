@@ -5593,10 +5593,15 @@ as dynamic and usable before overlap checks continue. A known preparation failur
 management and unused-lab baseline through the ordinary audited Apply. An unknown Apply outcome or incomplete
 restoration preserves the fixture for recovery. The mode then exercises DHCP/SLAAC overlap through the canonical
 lifecycle wrapper.
-<code>-RoutingWanOnly</code> retains its existing static routing scenario. It enables the global Routing/WAN settings before
-the first Apply and host forwarding checks. The Access routing permission is added only after the fixture proves
-that Access traffic is blocked without that permission. Focused unit tests do not replace native acceptance
-for automatic IPv6 acquisition, lease expiry, rollback, or reboot.
+The focused Routing/WAN run requires original ownership receipts, the separate protected root credential, and real Apply.
+The two Alpine seeds install Python and VMware guest-operations support. Only their management adapters use DHCP during
+bootstrap.
+The runner reads each VM's management address and Ed25519 host key through VMware guest operations on the original VMX.
+It binds the addresses to the observed management adapters, verifies the appliance HTTPS certificate against the public
+CA copied from that appliance, and verifies all three SSH keys before the first Apply. Session renewal keeps the same CA.
+The run proves default blocking on a Route path, applies a directed Allow, checks forwarding, then removes the rule and
+verifies that blocking returns. Focused unit tests cannot establish automatic IPv6 acquisition, lease expiry, rollback,
+or reboot behavior.
 The native source-rule proof also requires the persistent, dual-family local-origin terminal guard at priority 6004
 after Apply and after address renewal; otherwise a newly acquired DHCP or SLAAC source could use the main table
 before its exact lookup/unreachable pair is installed. Priorities 6000–6002 allow only unspecified, link-local, and
@@ -5829,7 +5834,9 @@ exits. Each invocation needs access to the pinned plugin download.</p>
 <code>open-vm-tools</code> and stages the locked offline RPM closures used by the provider-neutral first-boot guest-agent selector.
 On VMware builds, provisioning removes an installed legacy <code>net-tools</code> package without autoremove and verifies its
 absence before package installation. Photon 5's updated <code>hostname</code> package conflicts with <code>net-tools</code>; the build then
-installs <code>hostname</code> explicitly with <code>open-vm-tools</code>. Repository and RPM signature checks remain enabled.
+installs <code>hostname</code> explicitly with <code>open-vm-tools</code>. Online image builds use a temporary TDNF configuration that contains
+only the verified, signed Photon updates repository. Upgrading the guest's repository package cannot change the package
+source for later provisioning steps. Offline builds use the authenticated media repository.
 The Workstation build wrapper opens a visible VMware console by default. Use <code>-Headless</code> only when an unattended build
 is preferred.
 The shared builder removes and verifies the absence of its plaintext kickstart source, generated Packer variable file,
