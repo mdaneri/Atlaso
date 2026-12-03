@@ -737,7 +737,7 @@ case "$ATLASO_GUEST_PLATFORM" in
     ;;
 esac
 run_tdnf "Photon appliance package installation" \
-  install python3 python3-pip python3-devel python3-setuptools python3-virtualenv python3-curses python3-ntp sudo openssh-server curl rsync tar gzip xz shadow e2fsprogs sqlite procps-ng gnupg rpm-build gcc binutils linux-api-headers make glib-devel systemd-devel ninja-build pkg-config $GUEST_INTEGRATION_PACKAGES iproute2 iputils traceroute nftables conntrack-tools dnsmasq ntpsec nfs-utils rpcbind openldap openldap-servers ipxe syslinux nginx powershell
+  install python3 python3-pip python3-devel python3-setuptools python3-virtualenv python3-curses python3-ntp sudo openssh-server curl rsync tar gzip xz shadow e2fsprogs sqlite procps-ng gnupg rpm-build gcc binutils linux-api-headers make glib-devel systemd-devel ninja-build pkg-config $GUEST_INTEGRATION_PACKAGES iproute2 iputils traceroute tcpdump ethtool lsof strace nftables conntrack-tools dnsmasq ntpsec nfs-utils rpcbind openldap openldap-servers ipxe syslinux nginx powershell
 
 # sudo -E preserves Packer's communicator environment. Clear the complete pip
 # namespace without printing values, then admit only Atlaso's generated config
@@ -1509,6 +1509,7 @@ nginx -t
 pwsh -NoLogo -NoProfile -NonInteractive -File "$ATLASO_HOME/image/common/powershell/provision-powercli.ps1" \
   -Mode Verify
 python3 "$PHOTON_PACKAGE_STATE_VERIFIER" --guest-platform "$ATLASO_GUEST_PLATFORM"
+timeout 10s tcpdump --version
 log_step "scrubbing host identity after final Photon update"
 rm -f /etc/ssh/ssh_host_* /etc/machine-id /var/lib/dbus/machine-id
 if find /etc/ssh -maxdepth 1 -type f -name 'ssh_host_*' -print -quit | grep -q . \

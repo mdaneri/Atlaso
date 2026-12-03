@@ -2150,10 +2150,12 @@ def test_photon_provisioning_prepares_attached_data_disks():
         '"$ATLASO_HOME/.venv/bin/python" '
         '"$ATLASO_HOME/scripts/check_photon_compatibility.py"'
     )
-    assert final_compatibility_index < provision.rindex(
+    final_package_verification_index = provision.rindex(
         'python3 "$PHOTON_PACKAGE_STATE_VERIFIER" --guest-platform '
         '"$ATLASO_GUEST_PLATFORM"'
     )
+    assert final_compatibility_index < final_package_verification_index
+    assert final_package_verification_index < provision.index("timeout 10s tcpdump --version")
     assert provision.count(
         'python3 "$PHOTON_PACKAGE_STATE_VERIFIER" --guest-platform '
         '"$ATLASO_GUEST_PLATFORM"'
