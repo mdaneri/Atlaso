@@ -14504,11 +14504,30 @@ function initializeVcfStorageWizard() {
   const migration = form.querySelector("[data-vcf-storage-migration]");
   const next = form.querySelector("[data-atlaso-wizard-next]");
   let initialVolume = volume.value;
+  let initialPolicy = policy.value;
   const proposedPath = () => volume.selectedOptions[0]?.dataset.storagePath || "";
-  const volumeChanged = () => volume.value !== initialVolume && Boolean(proposedPath());
+  const assignmentChanged = () => volume.value !== initialVolume;
   const storageChanges = () => current.dataset.volume !== volume.value || current.textContent !== proposedPath();
+  const validateSelection = (stepId) => {
+    if (!proposedPath()) {
+      return { valid: false, step: "volume", message: "Choose an available storage volume.", field: volume };
+    }
+    if (stepId === "volume") {
+      return assignmentChanged() || storageChanges()
+        ? { valid: true }
+        : { valid: false, message: "Choose a different storage volume.", field: volume };
+    }
+    const changingStorage = storageChanges();
+    if (changingStorage && !policy.value) {
+      return { valid: false, step: "data", message: "Choose how to handle existing files." };
+    }
+    if (!assignmentChanged() && (!changingStorage || policy.value === initialPolicy)) {
+      return { valid: false, step: "data", message: "Choose a different action for the existing files or go back to change the volume." };
+    }
+    return { valid: true };
+  };
   const updateNext = (stepId) => {
-    next.disabled = stepId === "volume" && !volumeChanged();
+    next.disabled = stepId === "volume" && !validateSelection(stepId).valid;
   };
   const updatePreview = () => {
     form.querySelectorAll("[data-vcf-storage-proposed]").forEach((element) => {
@@ -14529,28 +14548,23 @@ function initializeVcfStorageWizard() {
     onOpen: () => {
       form.reset();
       initialVolume = volume.value;
+      initialPolicy = policy.value;
       updatePreview();
     },
     onStepChange: ({ step }) => updateNext(step.id),
-    validateStep: ({ step }) => {
-      if (step.id === "volume" && !proposedPath()) {
-        return { valid: false, message: "Choose an available storage volume.", field: volume };
-      }
-      if (step.id === "volume" && !volumeChanged()) {
-        return { valid: false, message: "Choose a different storage volume.", field: volume };
-      }
-      if (step.id === "data" && storageChanges() && !policy.value) {
-        return { valid: false, message: "Choose how to handle existing files." };
-      }
-      return { valid: true };
-    },
+    validateStep: ({ step }) => validateSelection(step.id),
     prepareReview: () => {
+      const validation = validateSelection("review");
+      if (!validation.valid) return validation;
       const labels = { move: "Move to the new directory", leave: "Leave at the current location", delete: "Permanently delete after switching" };
       form.querySelector("[data-vcf-storage-policy-review]").textContent = storageChanges()
         ? labels[policy.value]
         : "No change";
+      return { valid: true };
     },
     onSubmit: async () => {
+      const validation = validateSelection("review");
+      if (!validation.valid) return validation;
       const body = new FormData(form);
       if (!storageChanges()) body.set("storage_migration_policy", "leave");
       const response = await fetch(form.action, {
