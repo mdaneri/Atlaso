@@ -70,8 +70,8 @@ The Atlaso deployment source comes from an immutable Git archive at the selected
 and inventories the signed software release, its exact application wheel, the locked CPython wheelhouse, shared
 provisioning inputs, PowerCLI modules, trust material, notices, firmware, and the signed offline Photon RPM repository.
 Dependency closure is resolved during authorized ISO preparation. Installation uses only the embedded repository.
-Shared provisioning installs `iproute2`, `iputils`, `traceroute`, `tcpdump`, `ethtool`, `bindutils`, `lsof`, and
-`strace` for [appliance diagnostics](../operate/network-diagnostics.md#diagnose-from-the-appliance-console). The
+Shared provisioning installs `iproute2`, `iputils`, `traceroute`, `tcpdump`, `ethtool`, `lsof`, and `strace` for
+[appliance diagnostics](../operate/network-diagnostics.md#diagnose-from-the-appliance-console). The
 complete captured RPM closure includes their dependencies. Final provisioning checks that these RPMs remain
 installed and runs `tcpdump --version`. When validating media that includes these packages, also run
 `tcpdump --version` from the installed system after booting without the ISO or network access.

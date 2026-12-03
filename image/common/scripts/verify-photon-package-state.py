@@ -91,7 +91,6 @@ REQUIRED_RUNTIME_PACKAGES = (
     "traceroute",
     "tcpdump",
     "ethtool",
-    "bindutils",
     "lsof",
     "strace",
     "powershell",

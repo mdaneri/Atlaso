@@ -264,7 +264,6 @@ def test_package_cleanup_transaction_preserves_runtime_with_noautoremove(
         "traceroute",
         "tcpdump",
         "ethtool",
-        "bindutils",
         "lsof",
         "strace",
         "powershell",
@@ -321,7 +320,7 @@ def test_package_cleanup_transaction_preserves_runtime_with_noautoremove(
 
 @pytest.mark.parametrize(
     "missing_package",
-    ["ntpsec", "python3-ntp", "iproute2", "iputils", "traceroute", "tcpdump", "ethtool", "bindutils", "lsof", "strace"],
+    ["ntpsec", "python3-ntp", "iproute2", "iputils", "traceroute", "tcpdump", "ethtool", "lsof", "strace"],
 )
 def test_package_cleanup_rejects_missing_required_runtime(
     tmp_path: Path, missing_package: str
@@ -346,7 +345,6 @@ def test_package_cleanup_rejects_missing_required_runtime(
         "traceroute",
         "tcpdump",
         "ethtool",
-        "bindutils",
         "lsof",
         "strace",
         "powershell",
@@ -405,7 +403,6 @@ def test_package_cleanup_rejects_installed_cloud_init(tmp_path: Path) -> None:
         "traceroute",
         "tcpdump",
         "ethtool",
-        "bindutils",
         "lsof",
         "strace",
         "powershell",
@@ -473,7 +470,6 @@ def test_package_cleanup_rejects_cloud_init_runtime_path(
         "traceroute",
         "tcpdump",
         "ethtool",
-        "bindutils",
         "lsof",
         "strace",
         "powershell",

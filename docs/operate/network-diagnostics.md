@@ -55,6 +55,5 @@ these tools for more specific checks.
 | Command | Use |
 | --- | --- |
 | `ethtool eth0` | Inspect carrier, link speed, and duplex on the selected interface. |
-| `dig @192.0.2.53 example.com` | Query a specific DNS server and inspect the response. |
 | `lsof -nP -iTCP -sTCP:LISTEN` | Identify processes holding TCP listening sockets. Root can see sockets for other users. |
 | `strace -e trace=network -f <command>` | Trace network system calls from a command you are troubleshooting. |
