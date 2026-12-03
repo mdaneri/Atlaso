@@ -8738,7 +8738,7 @@
             "type": "string"
           },
           "destination_interface": {
-            "description": "Eligible egress interface or VLAN; management is prohibited. Selecting the source interface explicitly scopes a same-interface gateway permission to any routed destination through that interface, with the configured source prefixes and selected IP family.",
+            "description": "Eligible egress interface or VLAN. Management is prohibited. A path involving a Route target or using the same interface at both ends covers routed destinations through the selected egress, scoped to the configured source prefixes and selected IP family.",
             "maxLength": 80,
             "minLength": 1,
             "title": "Destination Interface",
@@ -8770,7 +8770,7 @@
           },
           "policy": {
             "default": "allow",
-            "description": "Traffic decision: allow, deny, or automatic route-role behavior. Same-interface gateway forwarding requires explicit allow even for a route-role target.",
+            "description": "Traffic decision: allow, deny, or automatic. Automatic allows distinct Access pairs. Paths involving Route targets and same-interface gateway paths require explicit allow.",
             "enum": [
               "automatic",
               "allow",
@@ -8857,7 +8857,7 @@
             "type": "object"
           },
           "generated": {
-            "description": "Whether this row is generated from route-role intent and cannot be edited or deleted.",
+            "description": "Whether this row is generated from interface roles and cannot be edited or deleted.",
             "title": "Generated",
             "type": "boolean"
           },
@@ -8870,7 +8870,7 @@
                 "type": "string"
               }
             ],
-            "description": "Saved database identifier, or a stable generated identifier for a read-only route-role permission.",
+            "description": "Saved database identifier, or a stable generated identifier for a read-only role-based permission.",
             "title": "Id"
           },
           "ip_family": {
@@ -19184,7 +19184,7 @@
     },
     "/api/v1/routing-permissions": {
       "get": {
-        "description": "Read explicit and generated Routing Permission intent.\n\nRequires `read:routes`. Includes both saved records and read-only generated\nroute-role rows. This is desired-state projection only; enforcement changes\nrequire global Appliance Apply through the paired WAN and Firewall units.",
+        "description": "Read explicit and generated Routing Permission intent.\n\nRequires `read:routes`. Includes both saved records and read-only generated\nrole-based rows. Automatic policy allows distinct Access pairs. Route paths\nrequire an explicit allow. This projects desired state. Enforcement changes\nrequire global Appliance Apply through the paired WAN and Firewall units.",
         "operationId": "listRoutingPermissions",
         "responses": {
           "200": {
@@ -19280,7 +19280,7 @@
     },
     "/api/v1/routing-permissions/{rule_id}": {
       "delete": {
-        "description": "Delete saved permission intent without changing appliance state.\n\nRequires `write:routes`. Generated route-role permissions cannot be deleted.\nThe deletion and audit are transactional; global Appliance Apply through\nthe paired WAN and Firewall units removes the applied rule.",
+        "description": "Delete saved permission intent without changing appliance state.\n\nRequires `write:routes`. Generated role-based permissions cannot be deleted.\nThe deletion and audit are transactional; global Appliance Apply through\nthe paired WAN and Firewall units removes the applied rule.",
         "operationId": "deleteRoutingPermission",
         "parameters": [
           {

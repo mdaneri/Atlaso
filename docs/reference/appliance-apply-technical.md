@@ -548,7 +548,7 @@ The `/ui/management/routes-wan` browser surface labels path entries **Static Rou
 Permissions**. Static Routes, explicit Routing Permissions, and WAN Policies retain Tabulator browse grids
 but use the shared `resource_wizard(...)` structure and `createWizard(...)` behavior for reviewed add/edit flows.
 Wizard submission and direct Enabled changes update desired state only;
-they never invoke this helper or apply unit directly. Generated route-role permissions remain read-only.
+they never invoke this helper or apply unit directly. Generated interface-role permissions remain read-only.
 
 Through `atlaso-helper wan validate|apply`, the helper validates staged routes, routing rules, WAN targets,
 and netem policy values only for their active global feature. The staged `[feature_settings]` section carries

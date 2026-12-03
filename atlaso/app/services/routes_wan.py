@@ -480,17 +480,22 @@ def routing_rule_to_dict(rule: RoutingRule) -> dict:
     }
 
 
-def generated_route_role_rules(targets: list[dict[str, str]]) -> list[dict]:
-    """Return generated route role rules.
+def generated_routing_permission_rows(targets: list[dict[str, str]]) -> list[dict]:
+    """Return the automatic policy for each eligible directed lab path.
 
     Args:
-        targets: Targets consumed by generated route role rules.
+        targets: Configured interface and VLAN targets.
     """
-    route_targets = [target for target in targets if target.get("role") == "route" and target.get("routing_domain") == "lab"]
+    lab_targets = [
+        target for target in targets
+        if target.get("role") in {"access", "route"} and target.get("routing_domain") == "lab"
+    ]
     rows: list[dict] = []
-    for source in route_targets:
-        for destination in route_targets:
+    for source in lab_targets:
+        for destination in lab_targets:
             if source["name"] == destination["name"]:
+                continue
+            if not any(source.get(key) and destination.get(key) for key in ("ip_cidr", "ipv6_cidr")):
                 continue
             rows.append(
                 {
@@ -503,7 +508,7 @@ def generated_route_role_rules(targets: list[dict[str, str]]) -> list[dict]:
                     "source_interface": source["name"],
                     "destination_interface": destination["name"],
                     "priority": 30,
-                    "description": "Generated from route-role network intent.",
+                    "description": "Generated from the interface roles.",
                     "generated": True,
                 }
             )
@@ -1132,7 +1137,7 @@ def render_wan_config(
             )
 
     lines.extend(["", "[routing_rules]"])
-    for generated in generated_route_role_rules(targets):
+    for generated in generated_routing_permission_rows(targets):
         lines.extend(
             [
                 f"routing={generated['name']}",
@@ -1140,6 +1145,7 @@ def render_wan_config(
                 f"  source_interface={generated['source_interface']}",
                 f"  destination_interface={generated['destination_interface']}",
                 f"  priority={generated['priority']}",
+                "  policy=automatic",
                 "  generated=true",
                 f"  description={generated['description']}",
             ]

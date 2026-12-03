@@ -13,10 +13,10 @@ class RoutingPermissionCreate(BaseModel):
     name: str = Field(min_length=1, max_length=120, description="Unique operator-facing name for this permission.")
     enabled: bool = Field(default=True, description="Whether this saved permission is intended to be active when Routing is enabled and applied.")
     source_interface: str = Field(min_length=1, max_length=80, description="Eligible source interface or VLAN name; management targets are prohibited.")
-    destination_interface: str = Field(min_length=1, max_length=80, description="Eligible egress interface or VLAN; management is prohibited. Selecting the source interface explicitly scopes a same-interface gateway permission to any routed destination through that interface, with the configured source prefixes and selected IP family.")
+    destination_interface: str = Field(min_length=1, max_length=80, description="Eligible egress interface or VLAN. Management is prohibited. A path involving a Route target or using the same interface at both ends covers routed destinations through the selected egress, scoped to the configured source prefixes and selected IP family.")
     priority: int = Field(default=100, ge=0, le=2147483647, description="Order within one policy phase. Deny always precedes allow and automatic, independent of priority.")
     description: str = Field(default="", max_length=1000, description="Operator purpose or review context for this permission.")
-    policy: Literal["automatic", "allow", "deny"] = Field(default="allow", description="Traffic decision: allow, deny, or automatic route-role behavior. Same-interface gateway forwarding requires explicit allow even for a route-role target.")
+    policy: Literal["automatic", "allow", "deny"] = Field(default="allow", description="Traffic decision: allow, deny, or automatic. Automatic allows distinct Access pairs. Paths involving Route targets and same-interface gateway paths require explicit allow.")
     ip_family: Literal[0, 4, 6] = Field(default=0, description="Address family governed by this permission: 0 means both IPv4 and IPv6, 4 means IPv4, and 6 means IPv6.")
 
     @field_validator("ip_family", mode="before")
@@ -37,8 +37,8 @@ class RoutingPermissionResponse(BaseModel):
 
     model_config = ConfigDict(from_attributes=True)
 
-    id: int | str = Field(description="Saved database identifier, or a stable generated identifier for a read-only route-role permission.")
-    generated: bool = Field(description="Whether this row is generated from route-role intent and cannot be edited or deleted.")
+    id: int | str = Field(description="Saved database identifier, or a stable generated identifier for a read-only role-based permission.")
+    generated: bool = Field(description="Whether this row is generated from interface roles and cannot be edited or deleted.")
     name: str = Field(description="Operator-facing permission name.")
     enabled: bool = Field(description="Saved enablement intent for an explicit permission.")
     source_interface: str = Field(description="Source interface or VLAN identity.")

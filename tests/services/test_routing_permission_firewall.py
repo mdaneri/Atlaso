@@ -57,20 +57,31 @@ def test_gateway_permission_is_explicit_family_scoped_and_default_denied(role):
     assert 'oifname "a" iifname "a" ip saddr 10.0.0.0/24 ip daddr 0.0.0.0/0 accept comment "routing-80-gateway"' in config
     assert 'ip6 saddr 2001:db8:a::/64 ip6 daddr ::/0 accept comment "routing-80-gateway"' not in config
     assert not any(rule.routing_policy_phase == "automatic" and rule.interface_name == rule.routing_destination_interface for rule in generated)
-    ipv6_deny = default_deny_name(generated, "a", "a", 6)
-    assert forward.index(f'comment "{ipv6_deny}"') < forward.index("ct state established,related accept")
+    if role == "route":
+        assert forward.index("jump route_boundary") < forward.index("ct state established,related accept")
+    else:
+        ipv6_deny = default_deny_name(generated, "a", "a", 6)
+        assert forward.index(f'comment "{ipv6_deny}"') < forward.index("ct state established,related accept")
     allow.enabled = False
     disabled = managed_routing_firewall_rules(interfaces, vlans, [allow])
-    ipv4_deny = default_deny_name(disabled, "a", "a", 4)
     disabled_config = render_nftables_config(settings(), [], disabled, replace_atlaso_service_rules=True)
     disabled_forward = disabled_config.split("table inet atlaso {", 1)[1].split("chain forward {", 1)[1].split("chain output {", 1)[0]
-    assert f'oifname "a" iifname "a" ip saddr 10.0.0.0/24 ip daddr 0.0.0.0/0 drop comment "{ipv4_deny}"' in disabled_config
-    assert disabled_forward.index(f'comment "{ipv4_deny}"') < disabled_forward.index("ct state established,related accept")
+    assert 'comment "routing-80-gateway"' not in disabled_config
+    if role == "route":
+        assert 'ct status & dnat == 0 iifname "a" drop' in disabled_config
+        assert disabled_forward.index("jump route_boundary") < disabled_forward.index("ct state established,related accept")
+    else:
+        ipv4_deny = default_deny_name(disabled, "a", "a", 4)
+        assert f'oifname "a" iifname "a" ip saddr 10.0.0.0/24 ip daddr 0.0.0.0/0 drop comment "{ipv4_deny}"' in disabled_config
+        assert disabled_forward.index(f'comment "{ipv4_deny}"') < disabled_forward.index("ct state established,related accept")
     allow.enabled = True
     deny = RoutingRule(id=81, name="Block gateway", source_interface="a", destination_interface="a",
                        enabled=True, policy="deny", ip_family=4, priority=999)
     denied = render_nftables_config(settings(), [], managed_routing_firewall_rules(interfaces, vlans, [allow, deny]), replace_atlaso_service_rules=True)
-    assert denied.index('comment "routing-81-block-gateway"') < denied.index('comment "routing-80-gateway"')
+    deny_forward = denied.split("table inet atlaso {", 1)[1].split("chain forward {", 1)[1]
+    assert deny_forward.index('comment "routing-81-block-gateway"') < deny_forward.index('comment "routing-80-gateway"')
+    if role == "route":
+        assert deny_forward.index('comment "routing-81-block-gateway"') < deny_forward.index("jump route_boundary")
     assert not any(rule.name == "routing-80-gateway" for rule in managed_routing_firewall_rules(interfaces, vlans, [allow], routing_enabled=False))
 
 
@@ -101,6 +112,7 @@ def test_gateway_default_denial_preserves_owned_dnat_admission(family):
         family: Address family of the independently reviewed port forward.
     """
     interfaces, vlans = topology()
+    interfaces[1].role = "access"
     generated = managed_routing_firewall_rules(interfaces, vlans)
     base = render_nftables_config(settings(), [], generated, replace_atlaso_service_rules=True)
     name = default_deny_name(generated, "a", "a", family)
@@ -142,14 +154,14 @@ def test_deny_precedes_established_diagnostics_and_overlapping_accepts():
     generated = managed_routing_firewall_rules(interfaces, vlans, [allow, deny])
     config = render_nftables_config(settings(), [broad], generated, replace_atlaso_service_rules=True)
     forward = config.split("table inet atlaso {", 1)[1].split("chain forward {", 1)[1].split("chain output {", 1)[0]
-    denial = 'oifname "trunk.20" iifname "a" ip saddr 10.0.0.0/24 ip daddr 10.20.0.0/24 drop comment "routing-41-deny-vlan"'
+    denial = 'oifname "trunk.20" iifname "a" ip saddr 10.0.0.0/24 ip daddr 0.0.0.0/0 drop comment "routing-41-deny-vlan"'
     assert denial in forward
     assert forward.index(denial) < forward.index("ct state established")
     assert forward.index(denial) < forward.index("Atlaso ICMP diagnostics")
     assert forward.index(denial) < forward.index('comment "Broad"')
-    assert 'ip6 saddr 2001:db8:a::/64 ip6 daddr 2001:db8:20::/64 drop' not in forward
-    assert 'oifname "other" iifname "a"' in forward
-    assert 'oifname "a" iifname "trunk.20"' in forward
+    assert 'ip6 saddr 2001:db8:a::/64 ip6 daddr ::/0 drop' not in forward
+    assert forward.index(denial) < forward.index("jump route_boundary")
+    assert 'oifname "trunk.20" iifname "a" ip6 saddr 2001:db8:a::/64 ip6 daddr ::/0 accept' in forward
     assert 'comment "routing-41-deny-vlan"' not in config.split("table inet atlaso {", 1)[1].split("chain forward {", 1)[0]
 
 
@@ -174,9 +186,11 @@ def test_operator_forward_drop_priority_precedes_routing_accepts(policy):
     """An operator restriction retains its ordinary lower-priority-first ordering.
 
     Args:
-        policy: Explicit allow or inherited route-role authorization.
+        policy: Explicit allow or inherited Access authorization.
     """
     interfaces, vlans = topology()
+    if policy == "automatic":
+        interfaces[1].role = interfaces[2].role = "access"
     permission = RoutingRule(id=11, name="Allow path", enabled=True, source_interface="a", destination_interface="b",
                              policy=policy, ip_family=4, priority=100)
     drop = FirewallRule(name="Operator restriction", direction="forward", action="drop", protocol="tcp",
@@ -185,19 +199,14 @@ def test_operator_forward_drop_priority_precedes_routing_accepts(policy):
     generated = managed_routing_firewall_rules(interfaces, vlans, [permission])
     config = render_nftables_config(settings(), [drop], generated, replace_atlaso_service_rules=True)
     forward = config.split("table inet atlaso {", 1)[1].split("chain forward {", 1)[1].split("chain output {", 1)[0]
-    route_admission = next(
-        item for item in generated
-        if item.interface_name == "a" and item.routing_destination_interface == "b"
-        and item.routing_policy_phase == "automatic" and item.action == "accept"
-    )
-    assert forward.index('comment "Operator restriction"') < forward.index(f'comment "{route_admission.name}"')
-    if policy == "allow":
-        assert forward.index('comment "Operator restriction"') < forward.index('comment "routing-11-allow-path"')
+    permission_rule = next(item for item in generated if item.interface_name == "a"
+                           and item.routing_destination_interface == "b" and item.action == "accept")
+    assert forward.index('comment "Operator restriction"') < forward.index(f'comment "{permission_rule.name}"')
 
 
 @pytest.mark.parametrize("policy,expected", [("allow", True), ("automatic", False), ("deny", True)])
 def test_automatic_revert_and_dual_stack_are_exact(policy, expected):
-    """Inheritance removes only the override and retains route-role admission.
+    """Inheritance requires explicit Route admission for each configured family.
 
     Args:
         policy: Explicit policy or automatic inheritance under test.
@@ -209,14 +218,10 @@ def test_automatic_revert_and_dual_stack_are_exact(policy, expected):
     generated = managed_routing_firewall_rules(interfaces, vlans, [rule])
     config = render_nftables_config(settings(), [], generated, replace_atlaso_service_rules=True)
     assert ('comment "routing-10-override"' in config) is expected
-    assert 'ip saddr 10.0.0.0/24 ip daddr 10.0.1.0/24' in config
-    assert 'ip6 saddr 2001:db8:a::/64 ip6 daddr 2001:db8:b::/64' in config
-    route_admission = next(
-        item for item in generated
-        if item.interface_name == "a" and item.routing_destination_interface == "b"
-        and item.routing_policy_phase == "automatic" and item.action == "accept"
-    )
-    assert f'comment "{route_admission.name}"' in config
+    assert ('ip saddr 10.0.0.0/24 ip daddr 0.0.0.0/0' in config) is expected
+    assert ('ip6 saddr 2001:db8:a::/64 ip6 daddr ::/0' in config) is expected
+    assert 'ct status & dnat == 0 iifname "a" drop' in config
+    assert not any(item.routing_policy_phase == "automatic" for item in generated)
 
 
 def test_suspension_keeps_management_isolation_and_disabled_firewall_rejects_deny():
@@ -246,8 +251,8 @@ def test_upgrade_adds_defaults_without_losing_existing_permissions():
 
 @pytest.mark.parametrize("destination_role", ["route", "access"])
 @pytest.mark.parametrize("saved_automatic", [False, True])
-def test_access_automatic_denial_is_enforced_with_accept_forward_policy(destination_role, saved_automatic):
-    """Enforce Access defaults before established traffic and broad accepts.
+def test_only_access_pairs_automatically_allow_even_with_accept_forward_policy(destination_role, saved_automatic):
+    """Enforce Route isolation before established traffic and broad accepts.
 
     Args:
         destination_role: Other lab endpoint role.
@@ -263,12 +268,16 @@ def test_access_automatic_denial_is_enforced_with_accept_forward_policy(destinat
     broad = FirewallRule(name="Broad", direction="forward", action="accept", protocol="any", source="any", destination="any", destination_port="", interface_name="", enabled=True, priority=0)
     config = render_nftables_config(firewall, [broad], generated, replace_atlaso_service_rules=True)
     forward = config.split("table inet atlaso {", 1)[1].split("chain forward {", 1)[1].split("chain output {", 1)[0]
-    for version in (4, 6):
-        marker = f'comment "{default_deny_name(generated, "a", "b", version)}"'
-        assert marker in forward
-        assert forward.index(marker) < forward.index("ct state established")
-        assert forward.index(marker) < forward.index("Atlaso ICMP diagnostics")
-        assert forward.index(marker) < forward.index('comment "Broad"')
+    pair_allows = [item for item in generated if item.routing_policy_phase == "automatic"
+                   and item.interface_name == "a" and item.routing_destination_interface == "b"]
+    assert bool(pair_allows) is (destination_role == "access")
+    if destination_role == "route":
+        boundary = config.split("chain route_boundary {", 1)[1].split("  }", 1)[0]
+        assert 'ct status & dnat == 0 oifname "b" drop' in boundary
+        assert 'ct status & dnat == 0 iifname "b" drop' in boundary
+        assert forward.index("jump route_boundary") < forward.index("ct state established")
+        assert forward.index("jump route_boundary") < forward.index("Atlaso ICMP diagnostics")
+        assert forward.index("jump route_boundary") < forward.index('comment "Broad"')
     firewall.enabled = False
     assert any("Enable Firewall" in error for error in validate_firewall_state(firewall, [], generated))
     suspended = managed_routing_firewall_rules(interfaces, vlans, permissions, routing_enabled=False)
@@ -276,8 +285,8 @@ def test_access_automatic_denial_is_enforced_with_accept_forward_policy(destinat
     assert validate_firewall_state(firewall, [], suspended) == []
 
 
-def test_access_default_deny_names_are_stable_and_unique_for_exact_directed_targets():
-    """Keep generated Access denials distinct despite slug and pair-boundary collisions."""
+def test_access_gateway_default_deny_names_are_stable_and_unique():
+    """Keep generated Access gateway denials distinct despite slug collisions."""
     interface_names = ["lab-a", "lab.a", "Lab-a", "LAB-A", "a", "a-to-b", "b", "b-to-c", "c"]
     interfaces = [
         PhysicalInterface(
@@ -298,6 +307,8 @@ def test_access_default_deny_names_are_stable_and_unique_for_exact_directed_targ
 
     names_by_identity = {}
     for rule in generated:
+        if rule.routing_policy_phase != "deny":
+            continue
         family = ip_network(rule.source).version
         identity = (rule.interface_name, rule.routing_destination_interface, family)
         assert identity not in names_by_identity
@@ -306,16 +317,15 @@ def test_access_default_deny_names_are_stable_and_unique_for_exact_directed_targ
         assert len(rule.name.rsplit("-", 1)[-1]) == 64
         names_by_identity[identity] = rule.name
 
-    assert names_by_identity[("lab-a", "lab.a", 4)] != names_by_identity[("lab.a", "lab-a", 4)]
-    assert names_by_identity[("lab-a", "lab.a", 4)] != names_by_identity[("LAB-A", "lab.a", 4)]
-    assert names_by_identity[("a", "b-to-c", 4)] != names_by_identity[("a-to-b", "c", 4)]
-    assert names_by_identity[("lab-a", "lab.a", 4)] != names_by_identity[("lab-a", "lab.a", 6)]
+    assert names_by_identity[("lab-a", "lab-a", 4)] != names_by_identity[("lab.a", "lab.a", 4)]
+    assert names_by_identity[("lab-a", "lab-a", 4)] != names_by_identity[("LAB-A", "LAB-A", 4)]
+    assert names_by_identity[("lab-a", "lab-a", 4)] != names_by_identity[("lab-a", "lab-a", 6)]
     assert validate_firewall_state(settings(), [], generated) == []
 
 
 @pytest.mark.parametrize("network_type", ["physical", "vlan"])
-def test_route_and_management_isolation_names_are_collision_free(network_type):
-    """Route and isolation names distinguish colliding physical and VLAN endpoints.
+def test_access_and_management_isolation_names_are_collision_free(network_type):
+    """Access and isolation names distinguish colliding physical and VLAN endpoints.
 
     Args:
         network_type: Physical-interface or VLAN topology to exercise.
@@ -327,7 +337,7 @@ def test_route_and_management_isolation_names_are_collision_free(network_type):
             ip_cidr="192.0.2.1/24", ipv6_cidr="2001:db8:ffff::1/64",
         )] + [
             PhysicalInterface(
-                name=name, role="route", mode="access",
+                name=name, role="access", mode="access",
                 ip_cidr=f"10.{index}.0.1/24", ipv6_cidr=f"2001:db8:{index}::1/64",
             )
             for index, name in enumerate(route_names, start=1)
@@ -341,7 +351,7 @@ def test_route_and_management_isolation_names_are_collision_free(network_type):
         )] + [
             VlanInterface(
                 name=name, parent_interface="trunk", vlan_id=index, enabled=True,
-                role="route", ip_cidr=f"10.{index}.0.1/24", ipv6_cidr=f"2001:db8:{index}::1/64",
+                role="access", ip_cidr=f"10.{index}.0.1/24", ipv6_cidr=f"2001:db8:{index}::1/64",
             )
             for index, name in enumerate(route_names, start=1)
         ]
@@ -378,7 +388,7 @@ def test_route_and_management_isolation_names_are_collision_free(network_type):
     assert validate_firewall_state(settings(), [], generated) == []
 
     def route_rule(source, destination):
-        """Find one automatic directed route-role admission.
+        """Find one automatic directed Access admission.
 
         Args:
             source: Exact ingress interface name.
@@ -432,26 +442,24 @@ def test_route_and_management_isolation_names_are_collision_free(network_type):
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_explicit_access_allow_suppresses_only_its_directed_family_default(enabled):
-    """Preserve per-family allow precedence and independent reverse decisions.
+def test_explicit_route_vlan_allow_uses_exact_access_uplink_for_routed_destinations(enabled):
+    """Require a directed and family-scoped Allow for a Route VLAN's gateway.
 
     Args:
         enabled: Whether the explicit IPv4 allow is active.
     """
     interfaces, vlans = topology()
-    interfaces[1].role = "access"
-    allow = RoutingRule(id=50, name="Allow IPv4", enabled=enabled, source_interface="a", destination_interface="b", policy="allow", ip_family=4, priority=100)
+    interfaces[2].role = "access"
+    allow = RoutingRule(id=50, name="Allow IPv4", enabled=enabled, source_interface="trunk.20",
+                        destination_interface="b", policy="allow", ip_family=4, priority=100)
     generated = managed_routing_firewall_rules(interfaces, vlans, [allow])
-    identities = {
-        (item.interface_name, item.routing_destination_interface, ip_network(item.source).version)
-        for item in generated
-        if item.routing_policy_phase == "deny"
-    }
-    assert (("a", "b", 4) in identities) is not enabled
-    assert ("a", "b", 6) in identities
-    assert ("b", "a", 4) in identities
-    assert ("b", "a", 6) in identities
-    deny = RoutingRule(id=51, name="Deny IPv4", enabled=True, source_interface="a", destination_interface="b", policy="deny", ip_family=4, priority=999)
-    config = render_nftables_config(settings(), [], managed_routing_firewall_rules(interfaces, vlans, [allow, deny]), replace_atlaso_service_rules=True)
-    if enabled:
-        assert config.index('comment "routing-51-deny-ipv4"') < config.index('comment "routing-50-allow-ipv4"')
+    config = render_nftables_config(settings(), [], generated, replace_atlaso_service_rules=True)
+    boundary = config.split("chain route_boundary {", 1)[1].split("  }", 1)[0]
+    outgoing = 'oifname "b" iifname "trunk.20" ip saddr 10.20.0.0/24 ip daddr 0.0.0.0/0 return'
+    reply = 'iifname "b" oifname "trunk.20" ct direction reply ct state established,related ip daddr 10.20.0.0/24 return'
+    assert (outgoing in boundary) is enabled
+    assert (reply in boundary) is enabled
+    assert 'ip6 saddr 2001:db8:20::/64 ip6 daddr ::/0 return' not in boundary
+    assert 'ct status & dnat == 0 iifname "trunk.20" drop' in boundary
+    assert 'ct status & dnat == 0 oifname "trunk.20" drop' in boundary
+    assert 'oifname "trunk.20" iifname "b" ip saddr 10.0.1.0/24' not in boundary

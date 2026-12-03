@@ -149,6 +149,13 @@ def test_provisioner_prepares_repository_before_first_tdnf_refresh() -> None:
         'run_tdnf "Photon package metadata refresh" makecache'
     )
     assert preparation < first_tdnf
+    isolated = provisioner.index(
+        'install -m 0600 /etc/yum.repos.d/photon-updates.repo "$PHOTON_BUILD_REPOSITORY_DIR/photon-updates.repo"'
+    )
+    assert preparation < isolated < first_tdnf
+    assert '"reposdir=$PHOTON_BUILD_REPOSITORY_DIR" \'gpgcheck=1\'' in provisioner
+    assert 'tdnf -c "$PHOTON_BUILD_REPOSITORY_DIR/tdnf.conf" -y "$@"' in provisioner
+    assert 'tdnf -c "$ATLASO_INSTALLATION_MEDIA/tdnf.conf" -y "$@"' in provisioner
     assert "--nogpgcheck" not in provisioner
 
 

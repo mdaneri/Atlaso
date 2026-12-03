@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 
 from atlaso.app.models import PhysicalInterface, RoutingRule, Setting, VlanInterface
 from atlaso.app.services.firewall import (
+    automatic_routing_allowed,
     managed_routing_firewall_rules,
     routing_firewall_targets,
+    routing_permission_destinations,
 )
 from atlaso.app.services.networking import (
     normalize_interface_mode,
@@ -23,7 +25,7 @@ from atlaso.app.services.networking import (
 )
 from atlaso.app.services.routes_wan import (
     ensure_routes_wan_settings,
-    generated_route_role_rules,
+    generated_routing_permission_rows,
     nat_eligible_target_names,
 )
 
@@ -155,7 +157,7 @@ def routing_permission_rows(targets: list[dict[str, Any]], rules: list[RoutingRu
             continue
         for version in (4, 6) if routing_family(rule) == 0 else (routing_family(rule),):
             active_policies.setdefault((rule.source_interface, rule.destination_interface, version), set()).add(routing_policy(rule))
-    candidates = [dict(row, policy="automatic", ip_family=0) for row in generated_route_role_rules(targets)]
+    candidates = [dict(row, policy="automatic", ip_family=0) for row in generated_routing_permission_rows(targets)]
     for rule in rules:
         candidates.append({"id": rule.id, "name": rule.name, "enabled": rule.enabled,
                            "source_interface": rule.source_interface, "destination_interface": rule.destination_interface,
@@ -164,20 +166,21 @@ def routing_permission_rows(targets: list[dict[str, Any]], rules: list[RoutingRu
     for row in candidates:
         source, destination = by_name.get(row["source_interface"], {}), by_name.get(row["destination_interface"], {})
         family = row["ip_family"]
-        row["source_networks"] = target_networks(source, family)
-        row["destination_networks"] = target_networks(destination, family)
-        same_interface = row["source_interface"] == row["destination_interface"]
-        if same_interface:
-            # The egress interface chooses the gateway, not the IP destination.
+        source_networks = target_networks(source, family)
+        destination_networks = target_networks(destination, family)
+        common = {ip_network(network).version for network in source_networks} & {ip_network(network).version for network in destination_networks}
+        row["source_networks"] = source_networks
+        row["destination_networks"] = destination_networks
+        if common:
             row["destination_networks"] = [
-                "0.0.0.0/0" if ip_network(network).version == 4 else "::/0"
-                for network in row["source_networks"]
+                network for network in routing_permission_destinations(source, destination, destination_networks)
+                if ip_network(network).version in common
             ]
-        common = {ip_network(n).version for n in row["source_networks"]} & {ip_network(n).version for n in row["destination_networks"]}
         actions: dict[str, str] = {}
+        automatic_action = "automatic allow" if common and automatic_routing_allowed(source, destination) else "automatic deny"
         for version in sorted(common):
             policies = active_policies.get((row["source_interface"], row["destination_interface"], version), set())
-            action = "explicit deny" if "deny" in policies else "explicit allow" if "allow" in policies else "automatic allow" if not same_interface and source.get("role") == destination.get("role") == "route" else "automatic deny"
+            action = "explicit deny" if "deny" in policies else "explicit allow" if "allow" in policies else automatic_action
             actions[str(version)] = action
         valid_scope = source.get("role") in {"route", "access"} and destination.get("role") in {"route", "access"} and family in {0, 4, 6} and row["policy"] in ROUTING_POLICIES
         row["effective_action"] = ("suspended" if not routing_enabled or not row["enabled"] else

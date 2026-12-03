@@ -258,9 +258,10 @@ Physical and VLAN interfaces share one role contract:
 
 - **management** identifies the dedicated management network. Only a physical interface can own management DHCP,
   default gateways, and management policy routing.
-- **access** identifies an ordinary lab or service network. Access networks require explicit Routing Permissions before
-  Atlaso forwards traffic between them.
-- **route** identifies a lab routing network. Atlaso generates forwarding paths between route-role networks.
+- **access** identifies an ordinary lab or service network. Access-to-Access forwarding is allowed automatically when
+  the networks share an IP family.
+- **route** identifies a lab routing network. Forwarding between different interfaces requires an explicit Allow when
+  either network has the Route role, including forwarding through an upstream gateway.
 - **unused** keeps an interface outside lab routing and service-listener eligibility.
 
 The retired **services** and **storage** choices no longer appear and cannot be submitted through the UI or API.
@@ -376,9 +377,11 @@ the same intended interfaces.
   either a default-route family or destination CIDR, the next-hop gateway when required, output target, metric, enabled
   state, and optional interface-level WAN policy.
 - A **Routing Permission** authorizes forwarded traffic from one non-management interface/VLAN network to another.
-  Route-role networks allow these paths automatically. Access networks remain blocked until an explicit allow is
-  enabled. An explicit deny overrides the generated/default result for only the selected direction and IP family;
-  the reverse direction has its own decision. Management is never an eligible source or destination. An explicit
+  Access-to-Access paths are allowed automatically when the networks share an IP family. Any path between different
+  interfaces requires an explicit Allow when either endpoint has the Route role, including when Route clients forward
+  through an upstream gateway. An explicit deny overrides the automatic result or explicit allow for only the selected
+  direction and IP family. The reverse direction has its own decision. Management is never an eligible source or
+  destination. An explicit
   Routing Permission may also select the same non-management interface for source and destination to authorize that
   interface as a gateway: packets arriving from its configured source prefix may leave through that same interface
   toward routed destinations. This is a reviewed forwarding permission, not an automatic route-role permission or a
@@ -392,25 +395,36 @@ After an inline Routing Permission change, the grid refreshes its desired and ef
 refreshes cannot replace the latest edit, generated permission rows, or interface choices. If the save succeeds but
 the refreshed state is unavailable, reload the page as directed by the error message.
 
-Generated route-role permission rows stay read-only. Use their row action to open the Routing Permission wizard and
-save a persistent override for the selected source, destination, and IP family. The override does not change the
-underlying interface roles or generated topology. **Automatic** follows the defaults: route-role pairs allow
-forwarding, while Access networks need an explicit allow. **Allow** requests forwarding, and **Deny** blocks it. If an
-allow and deny cover the same directed pair and family, deny wins. Choose IPv4, IPv6, or both families; a rule for one
-family does not affect the other. The opposite direction is evaluated independently.
+Generated permission rows are read-only. Use their row action to open the Routing Permission wizard and save a
+persistent override for the selected source, destination, and IP family. The override does not change the underlying
+interface roles or topology. **Automatic** follows the defaults: Access-to-Access paths allow forwarding, while paths
+between different interfaces involving a Route network block forwarding until an explicit Allow is enabled. **Allow**
+requests forwarding, and **Deny** blocks it. If an allow and deny cover the same directed pair and family, deny wins.
+Choose IPv4, IPv6, or both families. Atlaso evaluates each family and direction independently.
 
 To route clients through an upstream gateway on the same Access interface, create an explicit **Allow** permission and
 select that interface for both **Source interface or VLAN** and **Destination interface or VLAN**. Equal interfaces
 deliberately mean **same-interface gateway** mode; the permission is limited to the selected IP family and the
 interface's configured source prefix, and applies to routed destinations across that interface. It is not limited to
 packets addressed to the upstream gateway itself. **Automatic** never grants this same-interface path, including on a
-Route interface. Atlaso does not infer source NAT for it.
+Route interface. Atlaso does not infer source NAT for it. A client on a Route network forwarding through an upstream
+Access interface also needs an explicit Allow for the directed Route-to-Access permission and appropriate IP family.
+The default route selects the gateway path. The Routing Permission authorizes forwarding on that path.
+
+For Route VLAN clients to use an upstream gateway on a different Access interface, add an IPv4 **Default route**
+through an on-link gateway on that Access interface, for example `192.168.1.1` on `eth0`. Then add an enabled IPv4
+**Allow** Routing Permission with the Route VLAN as **Source interface or VLAN** and the Access uplink as
+**Destination interface or VLAN**. Select the reverse direction separately only if its new connections should also
+be allowed. Apply **Routing & WAN** and **Firewall** together. The permission authorizes IPv4 packets from the Route
+VLAN's configured source prefix to routed destinations through `eth0`. Stateful replies may return when established
+traffic is enabled. An explicit deny still takes precedence.
 
 If you first need to convert a dedicated management interface to Access with **Management UI**, keep Routing off and
 complete that protected Network handoff before enabling Routing. Then review the lab default and permission and apply
 **Routing & WAN** and **Firewall** together. The management conversion cannot be combined with enabling forwarding.
 
-For example, with an Access interface at `192.168.1.254/24` and an upstream router at `192.168.1.1`:
+For clients sharing an Access interface with their upstream router, use the same-interface gateway shortcut. This
+example uses `192.168.1.254/24` for Atlaso and `192.168.1.1` for the upstream router.
 
 1. Add or review an enabled IPv4 **Default route** through `192.168.1.1` on that same interface.
 2. In the default route's row menu, choose **Allow clients through this gateway**. The Routing Permission wizard
@@ -421,9 +435,8 @@ For example, with an Access interface at `192.168.1.254/24` and an upstream rout
 4. Configure a client on that subnet to use `192.168.1.254` as its default gateway and verify external connectivity
    from that client. The upstream router can reply directly to the client on this shared subnet.
 
-Generated Firewall names for route-role permissions and management isolation use exact, case-sensitive interface
-identities and direction. Punctuation or case differences between interfaces remain distinct, and regenerating the
-same topology retains the same names. These rules continue to cover each shared IPv4 and IPv6 network family.
+Generated Firewall names use exact, case-sensitive interface identities and direction. Punctuation or case
+differences between interfaces remain distinct, and regenerating the same topology retains the same names.
 
 Saved permission changes are desired state. Review pending and applied state in the global Appliance Apply view, then
 submit both **Routing & WAN** (`wan`) and **Firewall** together. With Routing disabled, permissions remain saved but
@@ -431,9 +444,9 @@ are suspended. To roll an override back, edit its policy to **Automatic** or rem
 then apply again after the paired Apply succeeds. The applied baseline changes only after successful apply, so a
 pending or failed apply must not be reported as active forwarding policy.
 Same-interface gateway permissions require Routing to be enabled, Firewall to be enabled, a valid reviewed lab route,
-and a successful paired **Routing & WAN** and **Firewall** apply. Removing or disabling the permission restores the
-generated per-interface deny ahead of established-flow and broad forwarding accepts. Test with a new connection
-after each change; do not use a retained connection to infer whether a permission was removed.
+and a successful paired **Routing & WAN** and **Firewall** apply. Removing or disabling a permission restores the
+generated default-deny rule ahead of established-flow and broad forwarding accepts. Test with a new connection after
+each change to verify the policy on new traffic.
 Browser permission creation, edits, and deletion save the desired-state change and its audit event together. If audit
 persistence fails, the save fails and the previous desired state remains available for retry.
 Disabled permissions can retain an unavailable interface or IP family; re-enabling requires valid current topology.
@@ -441,8 +454,13 @@ Permission names must be unique regardless of case and cannot contain line break
 conflicts before saving, so a later Apply cannot fail on two names that differ only by capitalization.
 Descriptions remain readable in desired state; Apply flattens line breaks to spaces in the generated WAN configuration.
 
+After upgrading to this Route policy, review each existing Route path that clients still need and add an explicit
+directed Allow for its IP family. For Route clients that use an upstream gateway, allow the Route source toward the
+Access uplink as described above. Submit both **Routing & WAN** and **Firewall** through Appliance Apply to activate
+the updated defaults and reviewed permissions.
+
 Global Apply automatically pairs WAN and Firewall when permission state changes. An active deny, including the
-automatic Access default, requires Firewall to be enabled. Access defaults are enforced before broad forwarding
+automatic Route default, requires Firewall to be enabled. Automatic defaults are enforced before broad forwarding
 accepts, regardless of the forward-chain policy. The API exposes the same desired and effective state at
 `GET /api/v1/routing-permissions`
 (`read:routes`); `POST`, complete `PUT /{id}`, and `DELETE /{id}` require `write:routes`. Generated identifiers
@@ -450,9 +468,9 @@ cannot be changed. These operations save desired state; they do not apply it to 
 whose `source_interface` and `destination_interface` are equal selects same-interface gateway mode; use policy
 `allow` and an explicit `ip_family` of `4` or `6` (or `0` for both configured families). The same-family configured
 source prefix is the ingress boundary, while the applied firewall rule matches the selected family’s routed
-destinations with the same interface as ingress and egress. Route-role generation never creates an equal-interface
-allow. For example, the existing `POST /api/v1/routing-permissions` request shape selects this mode without an extra
-field:
+destinations with the same interface as ingress and egress. Automatic Route policy never authorizes an inter-interface
+path or creates an equal-interface allow. For example, the existing `POST /api/v1/routing-permissions` request shape
+selects same-interface mode without an extra field:
 
 ```json
 {
