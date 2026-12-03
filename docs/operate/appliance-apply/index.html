@@ -4558,7 +4558,8 @@ is off. Port forwards couple Firewall and Traffic Publishing, including when del
 also validate listener conflicts. See <a href="../traffic-publishing/">Traffic Publishing</a> for dependencies and recovery.</p>
 <h2 id="review-pending-changes">Review pending changes<a class="headerlink" href="#review-pending-changes" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Finish editing the desired state on the relevant service pages.</li>
+<li>Finish editing the desired state. To revise pending VCF storage, reopen <strong>Change storage</strong> and keep the volume.
+   Choose <strong>Next</strong> to reach <strong>Existing data</strong>, select <strong>Move</strong>, <strong>Leave</strong>, or <strong>Delete</strong>, then review and save.</li>
 <li>Open <strong>Review appliance changes</strong> from the lower-left sidebar card or a page-level pending-change action.</li>
 <li>Read the status of every changed unit and every required dependency:</li>
 </ol>
@@ -4589,7 +4590,7 @@ also validate listener conflicts. See <a href="../traffic-publishing/">Traffic P
 </tbody>
 </table>
 <ol>
-<li>Expand each selected unit and inspect its summary and rendered difference.</li>
+<li>Expand each selected unit and inspect its summary and rendered difference, including any revised VCF data action.</li>
 <li>Clear the checkbox for a valid unit that should remain pending for a later run.</li>
 </ol>
 <p>The review selects valid changes and unfinished setup by default. Cleared choices stay pending. Required dependencies
