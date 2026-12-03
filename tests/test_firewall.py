@@ -244,13 +244,13 @@ def test_ca_portal_firewall_interfaces_exclude_trunk_parents():
     assert targets == ["eth2", "eth1.50"]
 
 
-def test_managed_routing_firewall_rules_isolate_management_and_allow_route_role_pairs():
-    """Verify that managed routing firewall rules isolate management and allow route role pairs."""
+def test_managed_routing_firewall_rules_isolate_management_and_allow_access_pairs():
+    """Allow Access pairs automatically and require permission for Route peers."""
     settings = FirewallSettings(enabled=True, default_input_policy="drop", default_forward_policy="drop", default_output_policy="accept")
     interfaces = [
         PhysicalInterface(name="eth0", role="management", mode="access", ip_cidr="192.168.49.1/24", mac_address="00:50:56:00:00:10"),
         PhysicalInterface(name="eth1", role="route", mode="access", ip_cidr="172.20.1.1/24", mac_address="00:50:56:00:00:11"),
-        PhysicalInterface(name="eth2", role="route", mode="access", ip_cidr="172.20.2.1/24", mac_address="00:50:56:00:00:12"),
+        PhysicalInterface(name="eth2", role="access", mode="access", ip_cidr="172.20.2.1/24", mac_address="00:50:56:00:00:12"),
         PhysicalInterface(name="eth3", role="access", mode="access", ip_cidr="172.20.3.1/24", mac_address="00:50:56:00:00:13"),
     ]
 
@@ -259,10 +259,10 @@ def test_managed_routing_firewall_rules_isolate_management_and_allow_route_role_
 
     route_to_management = routing_rule_for(rules, "eth1", "192.168.49.0/24", "isolation", "drop")
     management_to_route = routing_rule_for(rules, "eth0", "172.20.1.0/24", "isolation", "drop")
-    route_pair = routing_rule_for(rules, "eth1", "eth2", "automatic", "accept")
+    access_pair = routing_rule_for(rules, "eth3", "eth2", "automatic", "accept")
     assert f'iifname "eth1" ip saddr 172.20.1.0/24 ip daddr 192.168.49.0/24 drop comment "{route_to_management.name}"' in config
     assert f'iifname "eth0" ip saddr 192.168.49.0/24 ip daddr 172.20.1.0/24 drop comment "{management_to_route.name}"' in config
-    assert f'iifname "eth1" ip saddr 172.20.1.0/24 ip daddr 172.20.2.0/24 accept comment "{route_pair.name}"' in config
+    assert f'iifname "eth3" ip saddr 172.20.3.0/24 ip daddr 172.20.2.0/24 accept comment "{access_pair.name}"' in config
     assert 'iifname "eth3" ip saddr 172.20.3.0/24 ip daddr 172.20.1.0/24 accept' not in config
 
 

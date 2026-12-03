@@ -91,16 +91,22 @@ def explicit_row(rows, source, destination, family):
     )
 
 
-def test_route_pairs_follow_automatic_default_and_access_requires_allow():
-    """Route pairs inherit allow while Access pairs default to deny."""
-    targets = [target("route-a", "route"), target("route-b", "route"), target("access-a", "access")]
+def test_only_access_pairs_get_an_automatic_allow():
+    """Access pairs inherit allow and paths involving Route require it explicitly."""
+    targets = [
+        target("route-a", "route"), target("route-b", "route"),
+        target("access-a", "access"), target("access-b", "access"),
+    ]
 
     rows = routing_permission_rows(targets, [])
 
     generated = next(row for row in rows if row["source_interface"] == "route-a" and row["destination_interface"] == "route-b")
     assert generated["generated"] is True
     assert generated["policy"] == "automatic"
-    assert generated["effective_action"] == "automatic allow"
+    assert generated["effective_action"] == "automatic deny"
+    access_pair = next(row for row in rows if row["source_interface"] == "access-a" and row["destination_interface"] == "access-b")
+    assert access_pair["generated"] is True
+    assert access_pair["effective_action"] == "automatic allow"
     access_rule = rule("Access to route", "access-a", "route-a", policy="automatic")
     assert explicit_row(routing_permission_rows(targets, [access_rule]), "access-a", "route-a", 0)["effective_action"] == "automatic deny"
     access_rule.policy = "allow"
@@ -155,8 +161,8 @@ def test_generated_dual_stack_pair_explains_different_family_results():
     targets = [target("route-a", "route"), target("route-b", "route")]
     rows = routing_permission_rows(targets, [rule("IPv4 deny", "route-a", "route-b", "deny", 4)])
     generated = next(row for row in rows if row["generated"] and row["source_interface"] == "route-a")
-    assert generated["effective_action"] == "IPv4: explicit deny; IPv6: automatic allow"
-    assert generated["family_effective_actions"] == {"4": "explicit deny", "6": "automatic allow"}
+    assert generated["effective_action"] == "IPv4: explicit deny; IPv6: automatic deny"
+    assert generated["family_effective_actions"] == {"4": "explicit deny", "6": "automatic deny"}
 
 
 @pytest.mark.parametrize(
@@ -215,6 +221,7 @@ def test_family_without_common_prefix_is_rejected():
     errors = validate_routing_permission(candidate, targets)
 
     assert any("common configured address family" in error for error in errors)
+    assert not routing_permission_rows(targets, [])
 
 
 def test_disabled_stale_scope_can_be_retained_but_management_and_enums_stay_protected():

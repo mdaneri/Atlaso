@@ -92,7 +92,8 @@ def list_routing_permissions(identity: Reader, db: Session = Depends(get_db)) ->
     """Read explicit and generated Routing Permission intent.
 
     Requires `read:routes`. Includes both saved records and read-only generated
-    route-role rows. This is desired-state projection only; enforcement changes
+    role-based rows. Automatic policy allows distinct Access pairs. Route paths
+    require an explicit allow. This projects desired state. Enforcement changes
     require global Appliance Apply through the paired WAN and Firewall units.
 
     Args:
@@ -185,7 +186,7 @@ def replace_routing_permission(rule_id: RuleId, payload: RoutingPermissionCreate
 def delete_routing_permission(rule_id: RuleId, identity: Writer, db: Session = Depends(get_db)) -> Response:
     """Delete saved permission intent without changing appliance state.
 
-    Requires `write:routes`. Generated route-role permissions cannot be deleted.
+    Requires `write:routes`. Generated role-based permissions cannot be deleted.
     The deletion and audit are transactional; global Appliance Apply through
     the paired WAN and Firewall units removes the applied rule.
 

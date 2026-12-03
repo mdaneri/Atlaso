@@ -9052,8 +9052,8 @@ async function refreshRoutesWanRoutingProjection(tableElement, table, isCurrent 
     throw new Error("The Routing Permissions grid has invalid row identities.");
   }
   const projectedRows = [
-    ...generatedRows.map((row) => ({ ...row, kind: "auto route-role rule" })),
-    ...explicitRows.map((row) => ({ ...row, kind: "explicit access rule" })),
+    ...generatedRows.map((row) => ({ ...row, kind: "automatic policy" })),
+    ...explicitRows.map((row) => ({ ...row, kind: "explicit policy" })),
   ];
   if (currentIds.includes("__new__")) {
     projectedRows.push({ id: "__new__", is_new: true, generated: false });
@@ -9524,8 +9524,8 @@ function initializeRoutesWanRoutingTable() {
   const targets = JSON.parse(tableElement.dataset.targetOptions || "[]");
   let targetValues = Object.fromEntries(targets.map((target) => [target.name, target.label]));
   const generatedRows = JSON.parse(tableElement.dataset.generatedRules || "[]");
-  const explicitRows = JSON.parse(tableElement.dataset.rules || "[]").map((row) => ({ ...row, kind: "explicit access rule" }));
-  const generatedWithKind = generatedRows.map((row) => ({ ...row, kind: "auto route-role rule" }));
+  const explicitRows = JSON.parse(tableElement.dataset.rules || "[]").map((row) => ({ ...row, kind: "explicit policy" }));
+  const generatedWithKind = generatedRows.map((row) => ({ ...row, kind: "automatic policy" }));
   const rows = canWrite ? [...generatedWithKind, ...explicitRows, { id: "__new__", is_new: true, generated: false }] : [...generatedWithKind, ...explicitRows];
   let table;
   let routingEditGeneration = 0;
@@ -9590,7 +9590,7 @@ function initializeRoutesWanRoutingTable() {
           formatter: (cell) => {
             const data = cell.getRow().getData();
             if (data.generated) {
-              return '<span class="status-pill good">auto route-role</span>';
+              return '<span class="status-pill good">automatic policy</span>';
             }
             if (data.is_new) {
               return '<span class="status-pill warn">new explicit</span>';
@@ -9620,8 +9620,9 @@ function initializeRoutesWanRoutingTable() {
           formatter: (cell) => {
             const data = cell.getRow().getData();
             if (data.is_new) return "";
-            const networks = Array.isArray(cell.getValue()) ? cell.getValue().join(", ") : cell.getValue();
-            if (data.source_interface && data.source_interface === data.destination_interface) {
+            const destinations = cell.getValue();
+            const networks = Array.isArray(destinations) ? destinations.join(", ") : destinations;
+            if (Array.isArray(destinations) && destinations.some((network) => network === "0.0.0.0/0" || network === "::/0")) {
               return escapeHtml(`Any routed destination via ${targetValues[data.destination_interface] || data.destination_interface}`);
             }
             return escapeHtml(networks ? `${data.destination_interface}: ${networks}` : targetValues[data.destination_interface] || data.destination_interface || "Unavailable");
@@ -10207,7 +10208,7 @@ function initializeRoutesWanWizards() {
       tab: "routes-wan-routing-panel",
       steps: [
         { id: "identity", title: "Name the permission", description: "Describe the forwarding policy for this directed network path." },
-        { id: "direction", title: "Choose forwarding direction and policy", description: "Select two non-management networks, or select one interface at both ends for same-interface gateway forwarding." },
+        { id: "direction", title: "Choose forwarding direction and policy", description: "Access-to-Access forwarding is allowed automatically. Paths between different interfaces require an explicit Allow when either interface has the Route role. Select one interface at both ends for same-interface gateway forwarding." },
         { id: "state", title: "Choose permission state", description: "Enable the forwarding permission now or retain it disabled." },
         { id: "review", title: "Review the permission", description: "Confirm direction, priority, and management isolation." },
       ],

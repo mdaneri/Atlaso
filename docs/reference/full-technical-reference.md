@@ -876,8 +876,9 @@ link-local gateway. Physical and VLAN interfaces accept only `management`, `acce
 settings-archive compatibility map the retired `services` and `storage` values to `access` without altering other
 interface state. Routes & WAN owns non-management route gateways in table `200`, so management and lab traffic can
 use different default gateways without forwarding through management. Routes can target non-management access physical
-interfaces and enabled VLANs with IPv4, IPv6, or dual-stack CIDRs. Route-role networks forward to other route-role
-networks by default; access networks require explicit routing rules. Traffic Publishing separately owns IPv4 and IPv6
+interfaces and enabled VLANs with IPv4, IPv6, or dual-stack CIDRs. Access-to-Access networks forward automatically.
+Any distinct path involving a Route-role network requires an explicit directed Allow, including Route-client forwarding
+through an upstream gateway. Traffic Publishing separately owns IPv4 and IPv6
 source NAT: interface-address masquerade or fixed SNAT to an assigned same-family egress address. Explicit distinct
 ingress and egress targets must be enabled, addressed access or route physical interfaces or eligible VLANs;
 dedicated management targets are excluded. This does not implement destination NAT, port forwarding, pools, or NPTv6.
@@ -886,7 +887,7 @@ impairment is roadmap work tracked in `docs/routing-wan-roadmap.md`; v1 exposes 
 The browser labels path records **Static Routes** and forwarding rules **Routing Permissions**. The three Routing & WAN
 resource grids and Traffic Publishing's separate Source NAT grid
 use the shared reviewed add/edit wizard structure, while persisted Enabled state remains directly editable and generated
-route-role permissions remain read-only. The right-rail **Routing & WAN Settings** card saves Routing and WAN Simulation;
+routing permission rows remain read-only. The right-rail **Routing & WAN Settings** card saves Routing and WAN Simulation;
 Traffic Publishing owns the canonical NAT switch. Fresh and factory state is off. Routing gates lab routes, rules,
 and IPv4/IPv6 forwarding; NAT is effective
 only with Routing; WAN Simulation independently gates `tc/netem`. Disabling a feature preserves every SQLite row and
@@ -1017,8 +1018,9 @@ Management-role IPs stay on the management front door.
 
 The firewall preview derives Atlaso-managed service allow rules from service desired state, including management, DNS,
 DHCP, NTPsec, KMS, VCF Backup, VCF Offline Depot, and VCF Private Registry listeners. It also derives managed routing
-rules: route-role network pairs are allowed, explicit access routing rules are allowed, and management-to-lab or
-lab-to-management forwarding is always dropped. Managed listener rules default to the built-in `Any` Source Group;
+rules: Access-to-Access paths are allowed automatically, Route-involved inter-interface paths need an explicit routing
+permission, and management-to-lab or lab-to-management forwarding is always dropped. Managed listener rules default
+to the built-in `Any` Source Group;
 operators manage reusable Source Groups containing `any`, CIDRs, addresses, or nested group references from Network
 Objects when rule sources or destinations need narrower access. DHCP bootstrap remains interface-bound because clients
 may not have an address yet: IPv4 zones open UDP/67 and IPv6 zones open UDP/547. NTPsec opens UDP/123 on selected

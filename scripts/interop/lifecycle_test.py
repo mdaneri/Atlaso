@@ -31,6 +31,8 @@ from ipaddress import ip_address, ip_interface
 from pathlib import Path
 from typing import Any, TextIO
 
+import paramiko
+
 try:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
@@ -57,6 +59,18 @@ except ModuleNotFoundError:  # Isolated execution admits only this exact checked
     NtpFormParser = _time_module.FormParser
     apply_review_fields = _time_module.apply_review_fields
     apply_review_path = _time_module.apply_review_path
+
+try:
+    from scripts.interop.routing_overlap_transport import pinned_client
+except ModuleNotFoundError:  # The standalone lifecycle runner uses its admitted source snapshot.
+    _ssh_spec = importlib.util.spec_from_file_location(
+        "atlaso_lifecycle_pinned_ssh", Path(__file__).with_name("routing_overlap_transport.py")
+    )
+    if _ssh_spec is None or _ssh_spec.loader is None:
+        raise RuntimeError("Lifecycle pinned SSH support is unavailable.") from None
+    _ssh_module = importlib.util.module_from_spec(_ssh_spec)
+    _ssh_spec.loader.exec_module(_ssh_module)
+    pinned_client = _ssh_module.pinned_client
 
 
 ALL_SCOPES = [
@@ -209,6 +223,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--certificate-baseline-result", default="", help="Compare restored CA certificate evidence with a previous lifecycle result.json.")
     parser.add_argument("--restored-state-run", action="store_true", help="Run restored-state checks instead of configuring desired state from scratch.")
     parser.add_argument("--routing-wan-only", action="store_true", help="Run only network, routing, NAT, WAN, and client forwarding checks.")
+    parser.add_argument("--routing-wan-ca-file", type=Path, help="Public CA copied from the owned routing appliance.")
     parser.add_argument("--same-interface-gateway-only", action="store_true", help="Verify two receipt-bound Atlaso VMs on the same existing NAT network; the controller owns creation and address/SSH identity admission.")
     parser.add_argument("--gateway-client-host", default="")
     parser.add_argument("--gateway-client-hostkey", default="")
@@ -241,6 +256,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parser.error("--time-source-only cannot be combined with another lifecycle mode, backup, or signed release scenario.")
     if args.oidc_only and (args.routing_wan_only or args.restored_state_run):
         parser.error("--oidc-only cannot be combined with --routing-wan-only or --restored-state-run.")
+    if args.routing_wan_only and not args.plan_only:
+        if (not args.routing_wan_ca_file or not args.secret_stdin or args.appliance_ssh_user != "root"
+                or args.ssh_user or args.allow_dry_run or args.skip_client_checks
+                or not all((args.appliance_ssh_host, args.client_a_host, args.client_b_host))
+                or len({args.appliance_ssh_host, args.client_a_host, args.client_b_host}) != 3
+                or not all(key.startswith("ssh-ed25519 ") for key in (
+                    args.appliance_ssh_hostkey, args.client_a_hostkey, args.client_b_hostkey
+                ))):
+            parser.error("Live Routing/WAN requires the owned CA, three distinct SSH identities, protected credentials, and real Apply.")
     return args
 
 
@@ -297,15 +321,20 @@ class HttpClient:
         https_context: Https context maintained by this httpclient.
         opener: Opener maintained by this httpclient.
         bearer_token: Bearer token maintained by this httpclient.
+        trusted_ca_pem: Optional CA used to verify HTTPS and preserve trust across sessions.
+        strict_origin: Keep every request within the admitted routing appliance origin.
     """
-    def __init__(self, base_url: str, *, trusted_ca_pem: str | None = None) -> None:
+    def __init__(self, base_url: str, *, trusted_ca_pem: str | None = None, strict_origin: bool = False) -> None:
         """Initialize the http client.
 
         Args:
             base_url: URL used for base.
             trusted_ca_pem: Optional root CA for strict public-listener verification.
+            strict_origin: Refuse redirects to another origin and ignore ambient proxies.
         """
         self.base_url = base_url.rstrip("/")
+        self.trusted_ca_pem = trusted_ca_pem
+        self.strict_origin = strict_origin
         self.cookie_jar = http.cookiejar.CookieJar()
         self.https_context = ssl.create_default_context(cadata=trusted_ca_pem)
         if trusted_ca_pem is None:
@@ -367,7 +396,7 @@ class HttpClient:
         current_method = method
         current_body = body
         current_headers = dict(request_headers)
-        opener = no_redirect_opener(self.cookie_jar, self.https_context)
+        opener = no_redirect_opener(self.cookie_jar, self.https_context, direct=self.strict_origin)
         for _attempt in range(6):
             request = urllib.request.Request(url, data=current_body, headers=current_headers, method=current_method)
             try:
@@ -385,6 +414,8 @@ class HttpClient:
             location = next((value for key, value in response_headers.items() if key.lower() == "location"), "")
             if follow_redirects and status in {301, 302, 303, 307, 308} and location:
                 url = urllib.parse.urljoin(final_url, location)
+                if self.strict_origin and urllib.parse.urlsplit(url)[:2] != urllib.parse.urlsplit(final_url)[:2]:
+                    raise LifecycleError("Routing/WAN HTTPS redirected outside the admitted appliance origin.")
                 self.remember_base_url(url)
                 if status in {301, 302, 303} and current_method.upper() not in {"GET", "HEAD"}:
                     current_method = "GET"
@@ -519,14 +550,19 @@ class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def no_redirect_opener(cookie_jar: http.cookiejar.CookieJar, https_context: ssl.SSLContext | None = None) -> urllib.request.OpenerDirector:
+def no_redirect_opener(
+    cookie_jar: http.cookiejar.CookieJar, https_context: ssl.SSLContext | None = None, *, direct: bool = False
+) -> urllib.request.OpenerDirector:
     """Return no redirect opener.
 
     Args:
         cookie_jar: Cookie jar consumed by no redirect opener.
         https_context: Https context consumed by no redirect opener.
+        direct: Connect directly without inheriting proxy configuration.
     """
     handlers: list[Any] = [urllib.request.HTTPCookieProcessor(cookie_jar), NoRedirectHandler]
+    if direct:
+        handlers.append(urllib.request.ProxyHandler({}))
     if https_context is not None:
         handlers.append(urllib.request.HTTPSHandler(context=https_context))
     return urllib.request.build_opener(*handlers)
@@ -660,6 +696,71 @@ def redact_sequence(values: list[str], secrets: list[str] | None = None) -> list
     return [redact_text(value, secrets) for value in values]
 
 
+def routing_wan_ssh(
+    host: str, args: argparse.Namespace, command: str, *, role: str, secrets: list[str]
+) -> dict[str, Any]:
+    """Run a bounded routing lab command over the provider-observed SSH key.
+
+    Args:
+        host: Owned management address for the selected VM.
+        args: Lifecycle identity pins and protected credentials.
+        command: Shell command issued by the routing scenario.
+        role: Appliance or client credentials and key to select.
+        secrets: Values to redact from command evidence and guest output.
+    """
+    key = ssh_hostkey(host, args, role)
+    password = ssh_password(args, role)
+    if not key.startswith("ssh-ed25519 ") or not password:
+        raise LifecycleError("Routing/WAN SSH admission requires an owned Ed25519 key and protected credential.")
+    evidence = {
+        "command": redact_sequence(["pinned SSH", host, command], secrets),
+        "returncode": 1,
+        "stdout": "",
+        "stderr": "",
+    }
+    stdout = bytearray()
+    stderr = bytearray()
+    deadline = time.monotonic() + 120
+    try:
+        with pinned_client(host, key) as connection:
+            connection.connect(
+                host, username=ssh_username(args, role), password=password,
+                look_for_keys=False, allow_agent=False, timeout=10, banner_timeout=10, auth_timeout=10,
+            )
+            transport = connection.get_transport()
+            if transport is None:
+                raise LifecycleError("Routing/WAN SSH transport was not established.")
+            with transport.open_session(timeout=10) as channel:
+                channel.settimeout(10)
+                channel.exec_command(command)
+                channel.shutdown_write()
+                while True:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    if channel.recv_ready():
+                        stdout.extend(channel.recv(4096))
+                    if channel.recv_stderr_ready():
+                        stderr.extend(channel.recv_stderr(4096))
+                    if len(stdout) + len(stderr) > 1_048_576:
+                        raise LifecycleError("Routing/WAN SSH output exceeded the evidence limit.")
+                    if channel.exit_status_ready() and not channel.recv_ready() and not channel.recv_stderr_ready():
+                        evidence["returncode"] = channel.recv_exit_status()
+                        break
+                    time.sleep(0.02)
+    except TimeoutError:
+        evidence.update(returncode=124, stderr="Routing/WAN SSH command timed out.")
+    except paramiko.BadHostKeyException:
+        evidence["stderr"] = "Routing/WAN SSH host key did not match the owned VM."
+    except paramiko.AuthenticationException:
+        evidence["stderr"] = "Routing/WAN SSH rejected the protected credential after host verification."
+    except (OSError, ValueError, paramiko.SSHException):
+        evidence["stderr"] = "Routing/WAN SSH failed before a verified command result."
+    evidence["stdout"] = redact_text(stdout.decode("utf-8", errors="replace"), secrets)
+    if stderr and not evidence["stderr"]:
+        evidence["stderr"] = redact_text(stderr.decode("utf-8", errors="replace"), secrets)
+    return evidence
+
+
 def ssh_command(
     host: str,
     args: argparse.Namespace,
@@ -688,6 +789,8 @@ def ssh_command(
     password = ssh_password(args, role)
     remote_command = appliance_ssh_command(args, command) if role == "appliance" and appliance_as_root else command
     secrets = [password, *(redact_values or [])]
+    if getattr(args, "routing_wan_only", False):
+        return routing_wan_ssh(host, args, remote_command, role=role, secrets=secrets)
     if password:
         plink_args = ["plink", "-batch", "-ssh", "-pw", password, f"{user}@{host}", remote_command]
         hostkey = ssh_hostkey(host, args, role)
@@ -936,7 +1039,11 @@ def authenticated_ui_client(client: HttpClient, args: argparse.Namespace) -> Htt
         client: Client consumed by authenticated UI client.
         args: Parsed command-line options consumed by the operation.
     """
-    fresh_client = HttpClient(client.base_url)
+    fresh_client = (
+        HttpClient(client.base_url, trusted_ca_pem=client.trusted_ca_pem, strict_origin=True)
+        if getattr(args, "routing_wan_only", False)
+        else HttpClient(client.base_url)
+    )
     api_login(fresh_client, args)
     ui_login(fresh_client, args)
     return fresh_client
@@ -3863,7 +3970,10 @@ def appliance_health(client: HttpClient, args: argparse.Namespace) -> dict[str, 
     openapi = client.request("GET", "/openapi.json")
     if openapi[0] >= 400:
         raise LifecycleError(f"/openapi.json failed with HTTP {openapi[0]}")
-    version = HttpClient(client.base_url).json_request("GET", "/api/v1/version")
+    if getattr(args, "routing_wan_only", False):
+        version = client.json_request("GET", "/api/v1/version")
+    else:
+        version = HttpClient(client.base_url).json_request("GET", "/api/v1/version")
     expected_version_fields = {"version", "base_version", "git_commit", "built_at"}
     if set(version) != expected_version_fields:
         raise LifecycleError("/api/v1/version returned an unexpected response shape.")
@@ -4911,13 +5021,17 @@ def client_a_access_to_wan_command(args: argparse.Namespace, *, expect_success: 
     site = ip_interface(args.site_cidr)
     wan = ip_interface(args.wan_cidr)
     site_ip = str(site.ip)
+    site_peer_ip = second_host_address(args.site_cidr)
+    if site_peer_ip == site_ip:
+        site_peer_ip = host_address(args.site_cidr, 1)
     wan_peer_ip = second_host_address(args.wan_cidr)
     probe = f"ping -c 2 -W 2 {wan_peer_ip}"
     if not expect_success:
         probe = '{ ' + probe + '; rc=$?; test "$rc" -eq 1; }'
     return (
         f"ELEV=\"$({elevation_probe()})\" && test -n \"$ELEV\" && "
-        "{ $ELEV /usr/local/sbin/atlaso-refresh-test-dhcp 2>/dev/null || /usr/local/sbin/atlaso-refresh-test-dhcp 2>/dev/null || true; } && "
+        f"$ELEV ip addr replace {site_peer_ip}/{site.network.prefixlen} dev eth1 && "
+        "$ELEV ip link set eth1 up && "
         f"$ELEV ip route replace {wan.network} via {site_ip} dev eth1 && "
         f"{probe}"
     )
@@ -4984,8 +5098,8 @@ def access_routing_allowed_check(args: argparse.Namespace) -> dict[str, Any]:
     return {"client_b_setup": client_b, "client_a_allowed": client_a}
 
 
-def route_role_routing_check(args: argparse.Namespace) -> dict[str, Any]:
-    """Return route role routing check.
+def route_role_gateway_blocked_check(args: argparse.Namespace) -> dict[str, Any]:
+    """Verify a Route VLAN cannot use the WAN gateway automatically.
 
     Args:
         args: Parsed command-line options consumed by the operation.
@@ -4996,37 +5110,37 @@ def route_role_routing_check(args: argparse.Namespace) -> dict[str, Any]:
         return {"skipped": "client hosts not provided"}
     client_b = ssh_command(args.client_b_host, args, client_b_wan_setup_command(args, include_site_route=False, include_vlan_route=True), role="client")
     require_success(client_b, "client B WAN route-role setup")
-    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args), role="client")
-    require_success(client_a, "client A route-role VLAN-to-WAN probe")
-    return {"client_b_setup": client_b, "client_a_route_role": client_a}
+    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args, expect_success=False), role="client")
+    require_success(client_a, "client A route-role VLAN-to-WAN expected block")
+    return {"client_b_setup": client_b, "client_a_blocked": client_a}
 
 
-def route_role_deny_payload(args: argparse.Namespace) -> dict[str, Any]:
-    """Describe the lifecycle-owned route-role override.
+def route_role_allow_payload(args: argparse.Namespace) -> dict[str, Any]:
+    """Describe the lifecycle-owned explicit Route gateway allow.
 
     Args:
         args: Lifecycle interface identities.
     """
     return {
-        "name": "Lifecycle route-role deny override",
+        "name": "Lifecycle route-role gateway allow",
         "enabled": True,
         "source_interface": f"{args.trunk_interface}.{args.vlan_id}",
         "destination_interface": args.wan_interface,
         "priority": 100,
-        "description": "Lifecycle check that explicit deny outranks generated route-role allow.",
-        "policy": "deny",
+        "description": "Lifecycle check that Route VLAN gateway forwarding requires an explicit allow.",
+        "policy": "allow",
         "ip_family": 4,
     }
 
 
-def remove_stale_route_role_deny(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
-    """Remove an interrupted prior run's override before the first route probe.
+def remove_stale_route_role_allow(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
+    """Remove an interrupted prior run's allow before the first Route probe.
 
     Args:
         client: Authenticated appliance client.
         args: Lifecycle interface identities.
     """
-    payload = route_role_deny_payload(args)
+    payload = route_role_allow_payload(args)
     existing = client.json_request("GET", "/api/v1/routing-permissions")
     matches = [row for row in existing if row.get("name") == payload["name"] and not row.get("generated")]
     if not matches:
@@ -5035,47 +5149,47 @@ def remove_stale_route_role_deny(client: HttpClient, args: argparse.Namespace) -
         "source_interface", "destination_interface", "priority", "description",
         "enabled", "policy", "ip_family"
     )):
-        raise LifecycleError("A route-role deny name collision needs manual review before lifecycle cleanup")
-    removed = remove_route_role_deny(client, matches[0]["id"])
+        raise LifecycleError("A route-role allow name collision needs manual review before lifecycle cleanup")
+    removed = remove_route_role_allow(client, matches[0]["id"])
     return {"removed": True, **removed}
 
 
-def configure_route_role_deny(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
-    """Override generated route-role forwarding with an explicit IPv4 deny.
+def configure_route_role_allow(client: HttpClient, args: argparse.Namespace) -> dict[str, Any]:
+    """Allow Route VLAN traffic through the configured gateway explicitly.
 
     Args:
         client: Authenticated appliance client.
         args: Lifecycle interface identities.
     """
-    payload = route_role_deny_payload(args)
+    payload = route_role_allow_payload(args)
     existing = client.json_request("GET", "/api/v1/routing-permissions")
     saved = next((row for row in existing if row.get("name") == payload["name"] and not row.get("generated")), None)
     if saved is None:
         result = client.json_request("POST", "/api/v1/routing-permissions", json_body=payload)
     else:
         result = client.json_request("PUT", f"/api/v1/routing-permissions/{saved['id']}", json_body=payload)
-    if result.get("policy") != "deny" or result.get("apply_state") not in {"pending", "applied"}:
-        raise LifecycleError("Route-role deny override was not saved as enforceable intent")
+    if result.get("policy") != "allow" or result.get("apply_state") not in {"pending", "applied"}:
+        raise LifecycleError("Route-role gateway allow was not saved as enforceable intent")
     return {"id": result["id"], "source_interface": payload["source_interface"]}
 
 
-def route_role_deny_check(args: argparse.Namespace) -> dict[str, Any]:
-    """Prove route-role traffic is blocked after the deny reaches the host.
+def route_role_gateway_allowed_check(args: argparse.Namespace) -> dict[str, Any]:
+    """Prove the explicit Route gateway allow reaches the host.
 
     Args:
         args: Lifecycle client and interface identities.
     """
     if args.skip_client_checks or not args.client_a_host or not args.client_b_host:
-        return {"skipped": "route-role deny needs both lifecycle clients"}
+        return {"skipped": "Route gateway test needs both lifecycle clients"}
     client_b = ssh_command(args.client_b_host, args, client_b_wan_setup_command(args, include_site_route=False, include_vlan_route=True), role="client")
-    require_success(client_b, "client B WAN route-role setup before deny")
-    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args, expect_success=False), role="client")
-    require_success(client_a, "client A route-role denial")
-    return {"client_b_setup": client_b, "client_a_blocked": client_a}
+    require_success(client_b, "client B WAN route-role setup after explicit allow")
+    client_a = ssh_command(args.client_a_host, args, client_a_route_role_to_wan_command(args), role="client")
+    require_success(client_a, "client A explicit route-role gateway allow")
+    return {"client_b_setup": client_b, "client_a_allowed": client_a}
 
 
-def remove_route_role_deny(client: HttpClient, rule_id: int | str) -> dict[str, Any]:
-    """Restore generated route-role behavior before the remaining WAN checks.
+def remove_route_role_allow(client: HttpClient, rule_id: int | str) -> dict[str, Any]:
+    """Remove the exact lifecycle-owned Route gateway permission.
 
     Args:
         client: Authenticated appliance client.
@@ -5083,7 +5197,7 @@ def remove_route_role_deny(client: HttpClient, rule_id: int | str) -> dict[str, 
     """
     status, _body, _headers = client.request("DELETE", f"/api/v1/routing-permissions/{rule_id}")
     if status != 204:
-        raise LifecycleError(f"Route-role deny removal failed with HTTP {status}")
+        raise LifecycleError(f"Route-role gateway allow removal failed with HTTP {status}")
     return {"removed_rule_id": rule_id}
 
 
@@ -5292,6 +5406,10 @@ def wan_packet_loss_check(client: HttpClient, args: argparse.Namespace) -> dict[
         f"$ELEV ip route replace {wan.network} via {site_ip} dev eth1; "
         f"ping -c 2 -W 2 {wan_peer_ip}"
     )
+    if getattr(args, "routing_wan_only", False):
+        client_b_setup = client_b_wan_setup_command(args)
+        loss_ping = client_a_access_to_wan_command(args, expect_success=False)
+        recovery_ping = client_a_access_to_wan_command(args, expect_success=True)
 
     wan_client = authenticated_ui_client(client, args)
 
@@ -5707,21 +5825,21 @@ def run_routing_wan_lifecycle(results: list[StepResult], client: HttpClient, arg
     run_step(results, "configure-firewall", configure_firewall, client, args)
     policy = run_step(results, "configure-wan-policy", configure_wan_policy, client, args)
     run_step(results, "configure-routes-nat", configure_routes_nat, client, args, policy)
-    run_step(results, "remove-stale-route-role-deny", remove_stale_route_role_deny, client, args)
+    run_step(results, "remove-stale-route-role-allow", remove_stale_route_role_allow, client, args)
     run_step(results, "apply-routing-wan-before-access-rule", apply_units, client, ["network", "firewall", "wan"], args)
     run_step(results, "host-state-checks-before-access-rule", routing_host_state_checks, args)
-    run_step(results, "route-role-routing-check", route_role_routing_check, args)
+    run_step(results, "route-role-gateway-blocked-check", route_role_gateway_blocked_check, args)
     run_step(results, "access-routing-blocked-check", access_routing_blocked_check, args)
     run_step(results, "configure-routing-permissions", configure_routing_permissions, client, args)
     run_step(results, "apply-routing-wan-after-access-rule", apply_units, client, ["firewall", "wan"], args)
     run_step(results, "host-state-checks", routing_host_state_checks, args)
     run_step(results, "access-routing-allowed-check", access_routing_allowed_check, args)
-    deny = run_step(results, "configure-route-role-deny", configure_route_role_deny, client, args)
-    run_step(results, "apply-route-role-deny", apply_units, client, ["firewall", "wan"], args)
-    run_step(results, "route-role-deny-check", route_role_deny_check, args)
-    run_step(results, "remove-route-role-deny", remove_route_role_deny, client, deny["id"])
-    run_step(results, "apply-route-role-restore", apply_units, client, ["firewall", "wan"], args)
-    run_step(results, "route-role-restored-check", route_role_routing_check, args)
+    allow = run_step(results, "configure-route-role-allow", configure_route_role_allow, client, args)
+    run_step(results, "apply-route-role-allow", apply_units, client, ["firewall", "wan"], args)
+    run_step(results, "route-role-gateway-allowed-check", route_role_gateway_allowed_check, args)
+    run_step(results, "remove-route-role-allow", remove_route_role_allow, client, allow["id"])
+    run_step(results, "apply-route-role-allow-restore", apply_units, client, ["firewall", "wan"], args)
+    run_step(results, "route-role-gateway-restored-check", route_role_gateway_blocked_check, args)
     run_step(results, "wan-packet-loss-check", wan_packet_loss_check, client, args)
 
 
@@ -5867,18 +5985,18 @@ def format_step_summary(step: dict[str, Any]) -> str:
         "apply-lifecycle-units",
         "apply-routing-wan-before-access-rule",
         "apply-routing-wan-after-access-rule",
-        "apply-route-role-deny",
-        "apply-route-role-restore",
+        "apply-route-role-allow",
+        "apply-route-role-allow-restore",
     }:
         detail = ", ".join(evidence.get("selected_units", []))
     elif name in {"host-state-checks", "host-state-checks-before-access-rule"}:
         detail = ", ".join(sorted(evidence.keys()))
     elif name == "access-routing-blocked-check":
         detail = "SiteA access to WAN blocked before explicit permission"
-    elif name in {"route-role-routing-check", "route-role-restored-check"}:
-        detail = "route-role VLAN to WAN forwarding passed"
-    elif name == "route-role-deny-check":
-        detail = "explicit IPv4 deny blocked generated route-role forwarding"
+    elif name in {"route-role-gateway-blocked-check", "route-role-gateway-restored-check"}:
+        detail = "Route VLAN gateway forwarding blocked without explicit permission"
+    elif name == "route-role-gateway-allowed-check":
+        detail = "explicit IPv4 Allow permitted Route VLAN gateway forwarding"
     elif name == "configure-routing-permissions":
         rule = evidence.get("routing_rule") or {}
         detail = f"{rule.get('source_interface', '')} to {rule.get('destination_interface', '')}"
@@ -5926,6 +6044,31 @@ def print_human_summary(result: dict[str, Any], result_path: Path) -> None:
     for step in result.get("steps", []):
         print(f"  {format_step_summary(step)}")
     print(f"Result JSON: {result_path}")
+
+
+def routing_wan_http_client(args: argparse.Namespace) -> HttpClient:
+    """Verify the routing appliance HTTPS and all three SSH identities before Apply.
+
+    Args:
+        args: Exact VM endpoint identities and protected lifecycle credentials.
+    """
+    expected = f"https://{ip_address(args.appliance_ssh_host)}"
+    if args.appliance_url.rstrip("/") not in {expected, f"{expected}:443"}:
+        raise LifecycleError("Routing/WAN HTTPS must target the owned management address.")
+    with args.routing_wan_ca_file.open("r", encoding="ascii") as stream:
+        ca_pem = stream.read(65_537)
+    if not ca_pem or len(ca_pem) > 65_536:
+        raise LifecycleError("Routing/WAN CA evidence is missing or exceeds its bound.")
+    client = HttpClient(args.appliance_url, trusted_ca_pem=ca_pem, strict_origin=True)
+    if client.request("GET", "/openapi.json", follow_redirects=False)[0] != 200:
+        raise LifecycleError("Routing/WAN HTTPS readiness did not return HTTP 200.")
+    for host, role in (
+        (args.appliance_ssh_host, "appliance"),
+        (args.client_a_host, "client"),
+        (args.client_b_host, "client"),
+    ):
+        require_success(ssh_command(host, args, "true", role=role), f"owned {role} SSH identity")
+    return client
 
 
 def main() -> int:
@@ -5979,7 +6122,7 @@ def main() -> int:
             if evidence is None:
                 raise LifecycleError("The focused time-source acceptance did not produce evidence.")
         else:
-            client = HttpClient(args.appliance_url)
+            client = routing_wan_http_client(args) if args.routing_wan_only else HttpClient(args.appliance_url)
             if args.reverse_proxy_only:
                 module_path = Path(__file__).with_name("reverse_proxy_acceptance.py")
                 spec = importlib.util.spec_from_file_location("atlaso_reverse_proxy_acceptance", module_path)
