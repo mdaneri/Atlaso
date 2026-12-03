@@ -345,6 +345,11 @@ production appliance networks for the OVF import.
    manifest, and payload validation, and a native VMware import and boot with disconnected NICs. Download the
    **VMware-OVF** artifact from the run. Keep both payload disks, the descriptor, the manifest, and provenance together.
 
+The runner keeps the pinned upstream Photon ISO in `/srv/atlaso-build/.photon-iso-cache` and verifies its SHA-512
+on every use. The first run can spend up to 30 minutes fetching the ISO over HTTPS. Only a complete,
+verified download enters the cache. If verification fails, the run stops and retains the file for diagnosis.
+The unattended installation media is generated separately in the run-private directory.
+
 If a run fails, retain its exact runner directory and original intent and ownership records under
 `/srv/atlaso-build` for diagnosis. Verify the state of the original VM before recovering or removing its files.
 A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
