@@ -8,7 +8,7 @@
       <meta charset="utf-8">
       <meta name="viewport" content="width=device-width,initial-scale=1">
       
-        <meta name="description" content="Run Ping, Traceroute, and DNS lookup from the Atlaso appliance.">
+        <meta name="description" content="Troubleshoot appliance connectivity from the web interface or appliance console.">
       
       
         <meta name="author" content="Atlaso contributors">
@@ -1092,6 +1092,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         Run a check
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#diagnose-from-the-appliance-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Diagnose from the appliance console
       </span>
     </span>
   </a>
@@ -4228,6 +4239,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#diagnose-from-the-appliance-console" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Diagnose from the appliance console
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -4385,6 +4407,40 @@ probe source.</p>
 <p>The result distinguishes invalid targets and sources, name resolution failure, missing routes, no replies, and an
 unavailable diagnostic. Results stay in the response. The audit record includes the operator, check type, and outcome.
 Running the checks does not save settings or require Appliance Apply.</p>
+<h2 id="diagnose-from-the-appliance-console">Diagnose from the appliance console<a class="headerlink" href="#diagnose-from-the-appliance-console" title="Permanent link">&para;</a></h2>
+<p>Sign in to the appliance shell. Use root or an account already authorized to run the relevant privileged commands.
+Run <code>tcpdump --version</code> to check whether the installed image includes the packet capture tool.</p>
+<p>To check whether traffic reaches the appliance, replace <code>eth0</code> and <code>192.0.2.10</code> with the interface and peer you are
+troubleshooting. Run the command on each relevant interface while reproducing the connection to compare arrival,
+forwarding, and return traffic. Omit <code>sudo</code> if you are already root.</p>
+<div class="language-sh highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>sudo<span class="w"> </span>timeout<span class="w"> </span>15s<span class="w"> </span>tcpdump<span class="w"> </span>-p<span class="w"> </span>-nn<span class="w"> </span>-i<span class="w"> </span>eth0<span class="w"> </span>-c<span class="w"> </span><span class="m">20</span><span class="w"> </span><span class="s1">&#39;host 192.0.2.10&#39;</span>
+</span></code></pre></div>
+<p>The example stops after 20 matching packets or 15 seconds and displays packet summaries. Treat capture output as
+sensitive because it may contain addresses and details of live traffic.</p>
+<p>Use <code>ip -br address</code> and <code>ss -lnt</code> for a quick view of local addresses and TCP listeners. The appliance also provides
+these tools for more specific checks.</p>
+<table>
+<thead>
+<tr>
+<th>Command</th>
+<th>Use</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ethtool eth0</code></td>
+<td>Inspect carrier, link speed, and duplex on the selected interface.</td>
+</tr>
+<tr>
+<td><code>lsof -nP -iTCP -sTCP:LISTEN</code></td>
+<td>Identify processes holding TCP listening sockets. Root can see sockets for other users.</td>
+</tr>
+<tr>
+<td><code>strace -e trace=network -f &lt;command&gt;</code></td>
+<td>Trace network system calls from a command you are troubleshooting.</td>
+</tr>
+</tbody>
+</table>
 
 
 
