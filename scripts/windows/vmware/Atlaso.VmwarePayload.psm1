@@ -12,6 +12,69 @@ $script:SystemPayloadBytes = 20GB
 
 <#
 .SYNOPSIS
+Resolve an ordinary source path's stable filesystem identity.
+
+.PARAMETER Path
+The existing file or directory to identify.
+.PARAMETER Description
+Safe object description used in failures.
+#>
+function Get-AtlasoVmwareSourcePathIdentity {
+    param(
+        [Parameter(Mandatory = $true)][string]$Path,
+        [Parameter(Mandatory = $true)][string]$Description
+    )
+
+    if ($IsWindows) {
+        return Get-AtlasoPathIdentity -Path $Path -Description $Description
+    }
+
+    $resolvedPath = [System.IO.Path]::GetFullPath($Path)
+    $cursor = $resolvedPath
+    while ($true) {
+        $item = Get-Item -LiteralPath $cursor -Force -ErrorAction Stop
+        if (($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw "$Description contains a symbolic link; source artifacts were preserved: $cursor"
+        }
+        if ($cursor -eq [System.IO.Path]::GetPathRoot($cursor)) {
+            break
+        }
+        $parent = [System.IO.Path]::GetDirectoryName($cursor)
+        if ([string]::IsNullOrWhiteSpace($parent)) {
+            throw "$Description ancestor chain cannot be resolved: $resolvedPath"
+        }
+        $cursor = $parent
+    }
+
+    $stat = Get-Command stat -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new()
+    $startInfo.FileName = $stat.Source
+    $startInfo.UseShellExecute = $false
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    foreach ($argument in @('-Lc', '%d:%i', '--', $resolvedPath)) {
+        [void]$startInfo.ArgumentList.Add($argument)
+    }
+    $process = [System.Diagnostics.Process]::new()
+    $process.StartInfo = $startInfo
+    try {
+        [void]$process.Start()
+        $standardOutput = $process.StandardOutput.ReadToEnd()
+        $standardError = $process.StandardError.ReadToEnd()
+        $process.WaitForExit()
+        $identity = $standardOutput.Trim()
+        if ($process.ExitCode -ne 0 -or $identity -notmatch '^\d+:\d+$') {
+            throw "$Description filesystem identity cannot be resolved: $resolvedPath"
+        }
+        return $identity
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+<#
+.SYNOPSIS
 Prove a completed template is inactive without starting or stopping it.
 .PARAMETER RemoveEmptyBuilderLockDirectories
 Retire only empty ordinary lock directories after a successful, ownership-verified
@@ -27,6 +90,9 @@ function Assert-AtlasoTemplatePoweredOff {
         [string]$VmrunPath = '',
         [switch]$RemoveEmptyBuilderLockDirectories
     )
+    if (-not $IsWindows -and $RemoveEmptyBuilderLockDirectories) {
+        throw 'Retiring builder lock directories is supported only by the ownership-verified Windows build path.'
+    }
     if (-not $VmrunPath) {
         foreach ($programRoot in @(${env:ProgramFiles}, ${env:ProgramFiles(x86)})) {
             if ([string]::IsNullOrWhiteSpace($programRoot)) { continue }
@@ -37,31 +103,33 @@ function Assert-AtlasoTemplatePoweredOff {
             }
         }
         if (-not $VmrunPath) {
-            $VmrunPath = (Get-Command vmrun -CommandType Application -ErrorAction Stop).Source
+            $vmrun = Get-Command vmrun -CommandType Application -ErrorAction Stop | Select-Object -First 1
+            $VmrunPath = $vmrun.Source
         }
     }
     $vmx = Get-Item -LiteralPath $VmxPath -ErrorAction Stop
     if (($vmx.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
         throw 'The source template VMX must be an ordinary file.'
     }
-    $rootIdentity = Get-AtlasoPathIdentity -Path $vmx.DirectoryName -Description 'source template directory'
-    $identity = Get-AtlasoPathIdentity -Path $vmx.FullName -Description 'source template'
+    $rootIdentity = Get-AtlasoVmwareSourcePathIdentity -Path $vmx.DirectoryName -Description 'source template directory'
+    $identity = Get-AtlasoVmwareSourcePathIdentity -Path $vmx.FullName -Description 'source template'
     foreach ($running in @(Get-AtlasoWorkstationRunningVmxPath -VmrunPath $VmrunPath -Deadline (Get-Date).AddSeconds(30))) {
-        if ((Get-AtlasoPathIdentity -Path $running -Description 'running VMware VMX') -ceq $identity) {
+        if ((Get-AtlasoVmwareSourcePathIdentity -Path $running -Description 'running VMware VMX') -ceq $identity) {
             throw 'The completed source template is running. Preserve it and rebuild; export never initializes or repairs templates.'
         }
     }
-    if ((Get-AtlasoPathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
+    if ((Get-AtlasoVmwareSourcePathIdentity -Path $vmx.DirectoryName -Description 'source template directory') -cne $rootIdentity -or
+        (Get-AtlasoVmwareSourcePathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
         throw 'The source template identity changed during powered-off verification.'
     }
     $directoryPins = $null
     try {
         if ($RemoveEmptyBuilderLockDirectories) {
             $directoryPins = [Atlaso.WorkstationFileIdentity]::PinOrdinaryDirectoryPath($vmx.DirectoryName)
-            if ((Get-AtlasoPathIdentity -Path $vmx.DirectoryName -Description 'source template directory') -cne $rootIdentity) {
+            if ((Get-AtlasoVmwareSourcePathIdentity -Path $vmx.DirectoryName -Description 'source template directory') -cne $rootIdentity) {
                 throw 'The source template directory identity changed before lock retirement.'
             }
-            if ((Get-AtlasoPathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
+            if ((Get-AtlasoVmwareSourcePathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
                 throw 'The source template identity changed before lock retirement.'
             }
         }
@@ -77,11 +145,11 @@ function Assert-AtlasoTemplatePoweredOff {
                 catch { throw 'The source template has VMware locks; powered-off state is ambiguous.' }
             }
             foreach ($running in @(Get-AtlasoWorkstationRunningVmxPath -VmrunPath $VmrunPath -Deadline (Get-Date).AddSeconds(30))) {
-                if ((Get-AtlasoPathIdentity -Path $running -Description 'running VMware VMX') -ceq $identity) {
+                if ((Get-AtlasoVmwareSourcePathIdentity -Path $running -Description 'running VMware VMX') -ceq $identity) {
                     throw 'The completed source template is running. Preserve it and rebuild; export never initializes or repairs templates.'
                 }
             }
-            if ((Get-AtlasoPathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
+            if ((Get-AtlasoVmwareSourcePathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
                 throw 'The source template identity changed during powered-off verification.'
             }
         }
@@ -94,6 +162,10 @@ function Assert-AtlasoTemplatePoweredOff {
     if (@(Get-ChildItem -LiteralPath $vmx.DirectoryName -Filter '*.vmss' -Force).Count -gt 0 -or
         @(Get-Content -LiteralPath $vmx.FullName | Where-Object { $_ -match '^\s*checkpoint\.vmState\s*=\s*"[^"]+"' }).Count -gt 0) {
         throw 'The source template has suspended state; rebuild a fully shut-down template.'
+    }
+    if ((Get-AtlasoVmwareSourcePathIdentity -Path $vmx.DirectoryName -Description 'source template directory') -cne $rootIdentity -or
+        (Get-AtlasoVmwareSourcePathIdentity -Path $vmx.FullName -Description 'source template') -cne $identity) {
+        throw 'The source template identity changed during powered-off verification.'
     }
 }
 
@@ -420,6 +492,7 @@ Export-ModuleMember -Function @(
     'Assert-AtlasoTemplateSoftwareIdentity',
     'Assert-AtlasoTemplatePoweredOff',
     'Assert-AtlasoVmwarePayloadProvenance',
+    'Get-AtlasoVmwareSourcePathIdentity',
     'Get-AtlasoVmxValue',
     'Get-AtlasoVmwarePayloadLayout',
     'Get-AtlasoVmdkCapacityBytes'

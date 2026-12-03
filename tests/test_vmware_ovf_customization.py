@@ -2687,7 +2687,7 @@ def test_vmware_ovf_export_and_image_plumbing_are_present():
 
     assert "ovftool was not found" in export_script
     assert "VMware Workstation\\OVFTool\\ovftool.exe" in export_script
-    assert "Join-Path $Path 'ovftool.exe'" in export_script
+    assert "Join-Path $Path $(if ($IsWindows) { 'ovftool.exe' } else { 'ovftool' })" in export_script
     assert "Add-AtlasoOvfProperties" in export_script
     assert "Set-AtlasoOvfVirtualSystemIdentity" in export_script
     assert "Assert-AtlasoOvfVirtualSystemIdentity" in export_script
@@ -2735,7 +2735,8 @@ def test_vmware_ovf_export_and_image_plumbing_are_present():
     assert "Select-AtlasoReleaseTag" in export_script
     assert "v$Version-<prerelease>" in export_script
     assert "lightweight tags are not accepted" in export_script
-    assert 'python.Source $versionScript get --root $RepoRoot' in export_script
+    assert '$python = Resolve-AtlasoPythonPath' in export_script
+    assert '& $python $versionScript get --root $RepoRoot' in export_script
     assert 'repo view --json nameWithOwner' in export_script
     assert "Release publication requires a clean tracked worktree" in export_script
     assert 'rev-parse "$Tag^{}"' in export_script

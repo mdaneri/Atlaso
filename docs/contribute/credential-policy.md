@@ -22,7 +22,18 @@ inside a bounded child; never return plaintext to agent-visible output. Service-
 current-user DPAPI ciphertext in the Git-ignored checkout-local path, with current-user-and-SYSTEM access, and decrypted
 only inside a bounded child. Preserve timeout, whole-tree termination, sensitive staging cleanup, and recovery gates.
 `DEFAULT_ROOT_PASSWORD` and `DEFAULT_ADMIN_PASSWORD` supply their corresponding deployment identities only through
-that supported path. Explicit supported authentication selections remain authoritative.
+the supported deployment path. Explicit supported authentication selections remain authoritative.
+
+The private Linux VMware build on GitHub Actions uses the separate `Atlaso Installer CI` Environment. Admit the
+reviewed workflow from `main` in `mdaneri/atlaso-vmware-build` on its dedicated Workstation runner. Store a
+service-account token with Read access to that Environment as `OP_SERVICE_ACCOUNT_TOKEN` in the main-only
+`vmware-build` GitHub environment. Store the opaque CI Environment selector as a masked environment secret and
+compare it to the CI-specific repository pin before any SDK call. Pass the token only to the build credential
+consumer. The consumer uses the locked Linux SDK and requires a single concealed `ATLASO_VM_ADMIN_PASSWORD` and
+`ATLASO_VM_ROOT_PASSWORD`. It derives fresh per-build guest credentials. Restrict the disposable kickstart, Packer
+state, and console to the invocation-owned Linux build directory. Credential failures stop the build before VMware
+construction. Upload a package only after successful template shutdown and credential scrub, export validation,
+and a native Workstation import and boot check.
 
 Before same-host, same-user worktree reuse, read and follow the full
 [credential reuse procedure](../reference/vmware-workstation-lifecycle-testing.md#reuse-primary-checkout-configuration-in-a-task-worktree).
