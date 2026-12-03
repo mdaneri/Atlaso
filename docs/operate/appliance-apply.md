@@ -56,7 +56,8 @@ also validate listener conflicts. See [Traffic Publishing](traffic-publishing.md
 
 ## Review pending changes
 
-1. Finish editing the desired state on the relevant service pages.
+1. Finish editing the desired state. To revise pending VCF storage, reopen **Change storage** and keep the volume.
+   Choose **Next** to reach **Existing data**, select **Move**, **Leave**, or **Delete**, then review and save.
 2. Open **Review appliance changes** from the lower-left sidebar card or a page-level pending-change action.
 3. Read the status of every changed unit and every required dependency:
 
@@ -66,7 +67,7 @@ also validate listener conflicts. See [Traffic Publishing](traffic-publishing.md
    | **needs attention** | Atlaso found an error that prevents submission. | Open the unit's page, correct the error, and review again. |
    | Warning | The unit is valid but has an operational caution. | Read the warning and confirm the effect before submission. |
 
-4. Expand each selected unit and inspect its summary and rendered difference.
+4. Expand each selected unit and inspect its summary and rendered difference, including any revised VCF data action.
 5. Clear the checkbox for a valid unit that should remain pending for a later run.
 
 The review selects valid changes and unfinished setup by default. Cleared choices stay pending. Required dependencies

@@ -82,10 +82,9 @@ def test_routes_wan_policy_form_renders(client):
     assert "routes-wan-routing-table" in response.text
     assert "routes-wan-nat-table" in nat_page.text
     assert "routes-wan-policies-table" in response.text
-    assert "auto route-role" in response.text
+    assert "automatic policies" in response.text
     assert "explicit policies" in response.text
     assert "management isolated" in response.text
-    assert "No automatic route-role paths" in response.text
     assert "data-mode-options" not in response.text
     assert "<th>Mode</th>" not in response.text
     app_js = client.get("/static/app.js").text
@@ -147,7 +146,7 @@ def test_routes_wan_policy_form_renders(client):
 
 
 def test_routes_wan_generated_routing_permissions_offer_wizard_override(client):
-    """Generated route-role paths remain read-only and expose the existing override wizard.
+    """Generated role policies remain read-only and expose the existing override wizard.
 
     Args:
         client: HTTP test client used to exercise the Atlaso application.

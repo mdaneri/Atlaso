@@ -176,6 +176,26 @@ def test_recorded_photon_rules_match_source_isolation_contract():
     assert verify_source_rules(addresses, rules) == addresses
 
 
+def test_routing_wan_seed_enables_guest_readback_on_control_network():
+    """Provision VMware guest readback without enabling DHCP on the test networks."""
+    from argparse import Namespace
+
+    from scripts.interop.create_nocloud_seed_iso import cloud_init_files
+
+    files = cloud_init_files(Namespace(
+        hostname="fixture", user="alpine", public_key="synthetic-public-key",
+        password="", routing_wan_guest=True,
+    ))
+    data = yaml.safe_load(files["user-data"])
+    links = yaml.safe_load(files["network-config"])["ethernets"]
+    assert {"python3", "open-vm-tools", "open-vm-tools-openrc", "open-vm-tools-vix"} <= set(data["packages"])
+    assert "rc-service open-vm-tools start" in data["runcmd"]
+    assert "/usr/local/sbin/atlaso-private-fixture-sshd" not in data["runcmd"]
+    assert links["eth0"]["dhcp4"]
+    for interface in ("eth1", "eth2"):
+        assert links[interface] == {"dhcp4": False, "dhcp6": False, "accept-ra": False, "optional": True}
+
+
 @pytest.mark.parametrize("enabled", [False, True])
 def test_client_seed_installs_fixture_tools_only_when_requested(enabled):
     """Keep ordinary clients unchanged and never start private servers in seeds.

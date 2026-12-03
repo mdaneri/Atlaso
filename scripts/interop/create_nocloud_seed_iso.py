@@ -28,6 +28,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--routing-overlap-guest", action="store_true",
                         help="Install private routing-fixture tools without starting a DHCP/RA service.")
+    parser.add_argument("--routing-wan-guest", action="store_true",
+                        help="Install the tools needed for Routing/WAN guest identity readback.")
     return parser.parse_args()
 
 
@@ -85,19 +87,24 @@ ssh_pwauth: true"""
       - {args.public_key}"""
 
     fixture_mode = bool(getattr(args, "routing_overlap_guest", False))
+    routing_wan = bool(getattr(args, "routing_wan_guest", False))
+    guest_operations = fixture_mode or routing_wan
     # Alpine cloud-init 26.1 may warn when its optional console-fingerprint
     # helper is absent; the private fixture never needs to print host keys.
-    fixture_ssh_policy = "\nssh:\n  emit_keys_to_console: false" if fixture_mode else ""
+    fixture_ssh_policy = "\nssh:\n  emit_keys_to_console: false" if guest_operations else ""
+    guest_operation_packages = (
+        "\n  - python3\n  - open-vm-tools\n  - open-vm-tools-openrc\n  - open-vm-tools-vix"
+        if guest_operations else ""
+    )
     fixture_packages = (
-        "\n  - dnsmasq\n  - radvd\n  - python3\n  - nftables\n  - ethtool"
-        "\n  - sudo\n  - open-vm-tools\n  - open-vm-tools-openrc\n  - open-vm-tools-vix"
+        "\n  - dnsmasq\n  - radvd\n  - nftables\n  - ethtool\n  - sudo"
         if fixture_mode else ""
     )
-    fixture_services = (
+    guest_operation_services = (
         "\n  - rc-update add open-vm-tools default\n  - rc-service open-vm-tools start"
-        "\n  - rc-update add local default"
-        if fixture_mode else ""
+        if guest_operations else ""
     )
+    fixture_services = "\n  - rc-update add local default" if fixture_mode else ""
     # VMXNET3 restores LRO on reboot. OpenRC's local service reruns this
     # fixture-only hook at every boot; first boot invokes it explicitly so
     # cloud-init fails if registration or either interface cannot be prepared.
@@ -154,7 +161,7 @@ ssh_pwauth: true"""
     )
     fixture_forwarding_command = "\n  - /usr/local/sbin/atlaso-private-fixture-sshd" if fixture_mode else ""
     # YAML treats a bare `true` as a boolean; cloud-init runcmd requires strings.
-    refresh_command = "'true'" if fixture_mode else "/usr/local/sbin/atlaso-refresh-test-dhcp || true"
+    refresh_command = "'true'" if guest_operations else "/usr/local/sbin/atlaso-refresh-test-dhcp || true"
 
     user_data = f"""#cloud-config
 hostname: {args.hostname}
@@ -182,7 +189,7 @@ packages:
   - iputils
   - openssl
   - openssh-client
-  - sshpass{fixture_packages}
+  - sshpass{fixture_packages}{guest_operation_packages}
 write_files:
   - path: /usr/local/sbin/atlaso-refresh-test-dhcp
     permissions: '0755'
@@ -194,7 +201,7 @@ write_files:
       done{fixture_datasources}{fixture_forwarding}{fixture_lro}
 runcmd:{fixture_forwarding_command}
   - rc-update add sshd default || true
-  - rc-service sshd restart || true{fixture_services}
+  - rc-service sshd restart || true{guest_operation_services}{fixture_services}
   - {refresh_command}{fixture_lro_command}
 """
 
@@ -211,6 +218,20 @@ ethernets:
     accept-ra: false
     optional: true
 """ if fixture_mode else """version: 2
+ethernets:
+  eth0:
+    dhcp4: true
+  eth1:
+    dhcp4: false
+    dhcp6: false
+    accept-ra: false
+    optional: true
+  eth2:
+    dhcp4: false
+    dhcp6: false
+    accept-ra: false
+    optional: true
+""" if routing_wan else """version: 2
 ethernets:
   eth0:
     dhcp4: true

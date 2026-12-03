@@ -1302,8 +1302,9 @@ preserved with their affected subsystem below. Keep new requirements at their to
   `atlaso:atlaso`; root-owned staging files cause `/ui/management/appliance-apply` to fail before a job is recorded.
   Atlaso-managed
   service allow rules are generated from enabled service listener desired state, including management, DNS, DHCP, KMS,
-  VCF Backup, VCF Offline Depot, and VCF Private Registry. Atlaso-managed routing rules allow route-role network pairs
-  and explicit access routing permissions, while always dropping management-to-lab and lab-to-management forwarding.
+  VCF Backup, VCF Offline Depot, and VCF Private Registry. Atlaso-managed routing rules allow Access-to-Access paths
+  by default and require explicit permission for Route-involved paths, while always dropping management-to-lab and
+  lab-to-management forwarding.
   Managed DNS/service listener rules default to the built-in `Any` Source Group. Source Group writes belong to the
   canonical Network Objects router/service while retaining `firewall.managed_source_groups`, stable IDs, nested
   references, archive shape, and Firewall/WAN apply semantics. Keep **Any** visible and read-only; reject deletion while
@@ -1929,7 +1930,8 @@ preserved with their affected subsystem below. Keep new requirements at their to
   admin state, without changing the persisted interface before validation.
 - Keep **Static Routes** separate from **Routing Permissions** in operator language. Static Routes choose destination,
   gateway, target interface/VLAN, and metric in the lab route table; Routing Permissions authorize forwarding between
-  interface/VLAN networks, with route-role paths allowed automatically and Access networks requiring explicit allows.
+  interface/VLAN networks, with Access-to-Access paths allowed automatically and any distinct path involving a Route
+  network requiring an explicit directed Allow.
   Persist overrides for generated topology as ordinary operator-owned policies without changing generated rows or
   interface roles. An explicit deny wins over allow and automatic policy for the same directed pair and family; the
   reverse direction and IPv4/IPv6 are independent. Management must never be an eligible endpoint. Keep topology rows
@@ -2353,11 +2355,13 @@ preserved with their affected subsystem below. Keep new requirements at their to
   explicit Routing Permissions, and WAN Policies on Routing & WAN, with Source NAT on Traffic Publishing.
   All four remain wizard-backed Tabulator collections using the ESX
   Storage reference. Add launches from the bottom row; edit launches from row double-click or its context action;
-  generated route-role permissions remain read-only; and ordinary persisted Enabled state remains directly editable.
+  generated routing permission rows remain read-only, and ordinary persisted Enabled state remains directly editable.
 - An explicit same-interface Routing Permission is the reviewed gateway mode for a non-management Access or Route
   target: equal `source_interface` and `destination_interface` values intentionally select that mode. Only an explicit
   `allow` may admit forwarding through this path; `automatic` never generates a same-interface allow, including for
-  Route-role targets. The allow firewall rule must match the configured ingress source prefix and chosen IP family,
+  Route-role targets. Inter-interface forwarding defaults to allow only between Access targets. When either target has
+  the Route role, an explicit directed allow is required even when the egress Access target has an upstream default
+  gateway. The allow firewall rule must match the configured ingress source prefix and chosen IP family,
   and require the exact selected interface as both
   `iifname` and `oifname` while allowing routed destinations for that family (`0.0.0.0/0` or `::/0`). Do not scope
   destination matching only to the next-hop address or local subnet; forwarded packets retain their remote
@@ -2398,9 +2402,10 @@ preserved with their affected subsystem below. Keep new requirements at their to
   Generated admission is read-only and owned by its port-forward resource. Retire only owned connection marks when
   removing effective mappings; never flush unrelated connections. Do not add automatic broad NAT or
   non-reviewable NAT inferred only from interface role. Routing permission policy is `automatic`, `allow`, or `deny`,
-  with family scope `0` (both), `4` (IPv4), or `6` (IPv6). Route-role pairs allow automatically; Access networks need
-  explicit allow. Deny overrides allow and automatic policy only for the same directed pair and family; the reverse
-  direction and other family remain independent. Render exact ingress/egress network matches and place deny policy
+  with family scope `0` (both), `4` (IPv4), or `6` (IPv6). Access-to-Access paths allow automatically. Any distinct
+  path involving a Route-role target requires an explicit allow. Deny overrides allow and automatic policy only for
+  the same directed pair and family. The reverse direction and other family remain independent. Render exact
+  ingress/egress network matches and place deny policy
   ahead of established-flow and broad forwarding accepts. Routing disabled suspends saved permission policy. Apply
   permission changes with Routing & WAN and Firewall together; preserve desired/applied baselines and additive startup
   reconciliation across upgrades. Management is never a route, NAT, or routing-permission target, and routing policy

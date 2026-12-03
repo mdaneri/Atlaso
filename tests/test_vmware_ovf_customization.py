@@ -2797,6 +2797,8 @@ def test_vmware_ovf_export_and_image_plumbing_are_present():
     assert 'str(HELPER_PATH), "ca", action, str(staged_path), "--real"' in bootstrap_script
     assert "systemctl enable atlaso-vmware-ovf-customize.service" in provision_script
     assert "systemctl enable atlaso-bootstrap-https.service" in provision_script
+    assert "PermitRootLogin no" in provision_script
+    assert """sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config""" in provision_script
     prepare_unit = Path("image/vmware-workstation/systemd/atlaso-vmware-ovf-prepare.service").read_text(encoding="utf-8")
     assert "ConditionPathExists=!/var/lib/atlaso/vmware-ovf-customization.applied" in prepare_unit
     assert "ConditionPathExists=!/var/lib/atlaso/vmware-ovf-customization.applied" not in vmware_unit
@@ -2811,6 +2813,8 @@ def test_vmware_ovf_export_and_image_plumbing_are_present():
     assert "Wants=atlaso-console.service" in vmware_unit
     assert "atlaso-data-disks.service" in vmware_unit
     assert "atlaso-bootstrap-https.service" in vmware_unit
+    before_services = next(line for line in vmware_unit.splitlines() if line.startswith("Before="))
+    assert "sshd.service" in before_services.removeprefix("Before=").split()
     assert "ExecStart=/opt/atlaso/.venv/bin/python /opt/atlaso/bin/atlaso-vmware-ovf-customize.py" in vmware_unit
     assert "TimeoutStartSec=infinity" in vmware_unit
     assert "/image/vmware-workstation/ovf" in gitignore

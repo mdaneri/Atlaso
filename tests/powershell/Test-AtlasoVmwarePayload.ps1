@@ -448,7 +448,11 @@ if ($IsWindows) {
             Assert-AtlasoTemplatePoweredOff -VmxPath $releaseVmxPath -VmrunPath 'fixture-vmrun' -RemoveEmptyBuilderLockDirectories
             throw 'A replacement root with the original VMX identity was admitted.'
         }
-        catch { if ($_.Exception.Message -notlike '*directory identity changed*') { throw } }
+        catch {
+            if ($_.Exception.Message -cne 'The source template identity changed during powered-off verification.') {
+                throw
+            }
+        }
         if (-not (Test-Path -LiteralPath $lockPath)) { throw 'An unadmitted replacement root lost its lock.' }
     }
     finally {

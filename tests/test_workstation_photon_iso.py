@@ -14,6 +14,12 @@ ISO_BYTES = b"pinned Photon boot media"
 
 @pytest.fixture
 def iso_paths(tmp_path_factory, monkeypatch):
+    """Create an isolated state directory and a cache for known fixture bytes.
+
+    Args:
+        tmp_path_factory: Pytest factory for short temporary directory names.
+        monkeypatch: Pytest fixture for substituting the cache location and digest.
+    """
     tmp_path = tmp_path_factory.mktemp("iso")
     cache = tmp_path / "cache"
     cache.mkdir()
@@ -26,6 +32,12 @@ def iso_paths(tmp_path_factory, monkeypatch):
 
 
 def test_first_run_caches_a_verified_download_and_later_run_reuses_it(iso_paths, monkeypatch):
+    """Seed the cache once and reuse its verified contents.
+
+    Args:
+        iso_paths: Test state directory and expected cache file.
+        monkeypatch: Pytest fixture for replacing the downloader.
+    """
     state, cached = iso_paths
     calls = []
     if os.name != "posix":
@@ -33,6 +45,14 @@ def test_first_run_caches_a_verified_download_and_later_run_reuses_it(iso_paths,
         monkeypatch.setattr(Path, "chmod", lambda path, mode: None)
 
     def download(command, stage, seconds, *, cwd):
+        """Record the cold download and supply exact fixture bytes.
+
+        Args:
+            command: Native command and arguments.
+            stage: Progress label for the download.
+            seconds: Native process deadline.
+            cwd: Invocation-owned working directory.
+        """
         calls.append(stage)
         assert cwd == state
         assert not cached.exists()
@@ -53,12 +73,25 @@ def test_first_run_caches_a_verified_download_and_later_run_reuses_it(iso_paths,
 
 @pytest.mark.parametrize("already_cached", [False, True])
 def test_corrupt_iso_is_preserved_and_never_used(iso_paths, monkeypatch, already_cached):
+    """Fail verification and retain unexpected input for diagnosis.
+
+    Args:
+        iso_paths: Test state directory and expected cache file.
+        monkeypatch: Pytest fixture for replacing the downloader.
+        already_cached: Whether to place the incorrect bytes in the cache first.
+    """
     state, cached = iso_paths
     corrupt = b"unexpected input"
     if already_cached:
         cached.write_bytes(corrupt)
 
     def download(*args, **kwargs):
+        """Supply incorrect download bytes on a cache miss.
+
+        Args:
+            *args: Positional arguments from the production process runner.
+            **kwargs: Keyword arguments from the production process runner.
+        """
         assert not already_cached
         (state / "photon.iso").write_bytes(corrupt)
 
@@ -74,6 +107,12 @@ def test_corrupt_iso_is_preserved_and_never_used(iso_paths, monkeypatch, already
 
 @pytest.mark.skipif(os.name != "posix", reason="Runner directory admission uses POSIX ownership and modes")
 def test_invalid_cache_directory_is_rejected(tmp_path, monkeypatch):
+    """Reject a cache directory with group or public access.
+
+    Args:
+        tmp_path: Pytest directory to use as the builder root.
+        monkeypatch: Pytest fixture for selecting the builder root.
+    """
     monkeypatch.setattr(image, "BUILDER_ROOT", tmp_path)
     cache = tmp_path / ".photon-iso-cache"
     cache.mkdir(mode=0o700)

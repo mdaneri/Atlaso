@@ -197,7 +197,11 @@ def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
 
 
 def _verify_photon_iso(path: Path) -> Path:
-    """Admit only the bytes of the exact upstream boot ISO."""
+    """Admit only the bytes of the exact upstream boot ISO.
+
+    Args:
+        path: Cached or newly downloaded ISO to verify.
+    """
     if _hash(path, "sha512") != PHOTON_ISO_HASH:
         raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
     return path
@@ -214,7 +218,11 @@ def _photon_iso_cache() -> Path:
 
 
 def _photon_iso(state: Path) -> Path:
-    """Read the verified runner cache or publish an exact download from this run."""
+    """Read the verified runner cache or publish an exact download from this run.
+
+    Args:
+        state: Invocation-owned directory for staging the download.
+    """
     cache = _photon_iso_cache()
     cached = cache / f"photon-{PHOTON_ISO_HASH}.iso"
     if cached.exists() or cached.is_symlink():

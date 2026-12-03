@@ -216,7 +216,7 @@ def test_legacy_firewall_apply_preserves_routing_denials_when_disabled(client, m
     Args:
         client: Isolated application HTTP client.
         monkeypatch: Track the dry-run adapter apply boundary.
-        policy: Automatic Access isolation or an explicit route-pair deny.
+        policy: Automatic Route isolation or an explicit route-pair deny.
     """
     from sqlalchemy import select
 

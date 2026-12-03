@@ -9052,8 +9052,8 @@ async function refreshRoutesWanRoutingProjection(tableElement, table, isCurrent 
     throw new Error("The Routing Permissions grid has invalid row identities.");
   }
   const projectedRows = [
-    ...generatedRows.map((row) => ({ ...row, kind: "auto route-role rule" })),
-    ...explicitRows.map((row) => ({ ...row, kind: "explicit access rule" })),
+    ...generatedRows.map((row) => ({ ...row, kind: "automatic policy" })),
+    ...explicitRows.map((row) => ({ ...row, kind: "explicit policy" })),
   ];
   if (currentIds.includes("__new__")) {
     projectedRows.push({ id: "__new__", is_new: true, generated: false });
@@ -9524,8 +9524,8 @@ function initializeRoutesWanRoutingTable() {
   const targets = JSON.parse(tableElement.dataset.targetOptions || "[]");
   let targetValues = Object.fromEntries(targets.map((target) => [target.name, target.label]));
   const generatedRows = JSON.parse(tableElement.dataset.generatedRules || "[]");
-  const explicitRows = JSON.parse(tableElement.dataset.rules || "[]").map((row) => ({ ...row, kind: "explicit access rule" }));
-  const generatedWithKind = generatedRows.map((row) => ({ ...row, kind: "auto route-role rule" }));
+  const explicitRows = JSON.parse(tableElement.dataset.rules || "[]").map((row) => ({ ...row, kind: "explicit policy" }));
+  const generatedWithKind = generatedRows.map((row) => ({ ...row, kind: "automatic policy" }));
   const rows = canWrite ? [...generatedWithKind, ...explicitRows, { id: "__new__", is_new: true, generated: false }] : [...generatedWithKind, ...explicitRows];
   let table;
   let routingEditGeneration = 0;
@@ -9590,7 +9590,7 @@ function initializeRoutesWanRoutingTable() {
           formatter: (cell) => {
             const data = cell.getRow().getData();
             if (data.generated) {
-              return '<span class="status-pill good">auto route-role</span>';
+              return '<span class="status-pill good">automatic policy</span>';
             }
             if (data.is_new) {
               return '<span class="status-pill warn">new explicit</span>';
@@ -9620,8 +9620,9 @@ function initializeRoutesWanRoutingTable() {
           formatter: (cell) => {
             const data = cell.getRow().getData();
             if (data.is_new) return "";
-            const networks = Array.isArray(cell.getValue()) ? cell.getValue().join(", ") : cell.getValue();
-            if (data.source_interface && data.source_interface === data.destination_interface) {
+            const destinations = cell.getValue();
+            const networks = Array.isArray(destinations) ? destinations.join(", ") : destinations;
+            if (Array.isArray(destinations) && destinations.some((network) => network === "0.0.0.0/0" || network === "::/0")) {
               return escapeHtml(`Any routed destination via ${targetValues[data.destination_interface] || data.destination_interface}`);
             }
             return escapeHtml(networks ? `${data.destination_interface}: ${networks}` : targetValues[data.destination_interface] || data.destination_interface || "Unavailable");
@@ -10207,7 +10208,7 @@ function initializeRoutesWanWizards() {
       tab: "routes-wan-routing-panel",
       steps: [
         { id: "identity", title: "Name the permission", description: "Describe the forwarding policy for this directed network path." },
-        { id: "direction", title: "Choose forwarding direction and policy", description: "Select two non-management networks, or select one interface at both ends for same-interface gateway forwarding." },
+        { id: "direction", title: "Choose forwarding direction and policy", description: "Access-to-Access forwarding is allowed automatically. Paths between different interfaces require an explicit Allow when either interface has the Route role. Select one interface at both ends for same-interface gateway forwarding." },
         { id: "state", title: "Choose permission state", description: "Enable the forwarding permission now or retain it disabled." },
         { id: "review", title: "Review the permission", description: "Confirm direction, priority, and management isolation." },
       ],
@@ -14503,11 +14504,30 @@ function initializeVcfStorageWizard() {
   const migration = form.querySelector("[data-vcf-storage-migration]");
   const next = form.querySelector("[data-atlaso-wizard-next]");
   let initialVolume = volume.value;
+  let initialPolicy = policy.value;
   const proposedPath = () => volume.selectedOptions[0]?.dataset.storagePath || "";
-  const volumeChanged = () => volume.value !== initialVolume && Boolean(proposedPath());
+  const assignmentChanged = () => volume.value !== initialVolume;
   const storageChanges = () => current.dataset.volume !== volume.value || current.textContent !== proposedPath();
+  const validateSelection = (stepId) => {
+    if (!proposedPath()) {
+      return { valid: false, step: "volume", message: "Choose an available storage volume.", field: volume };
+    }
+    if (stepId === "volume") {
+      return assignmentChanged() || storageChanges()
+        ? { valid: true }
+        : { valid: false, message: "Choose a different storage volume.", field: volume };
+    }
+    const changingStorage = storageChanges();
+    if (changingStorage && !policy.value) {
+      return { valid: false, step: "data", message: "Choose how to handle existing files." };
+    }
+    if (!assignmentChanged() && (!changingStorage || policy.value === initialPolicy)) {
+      return { valid: false, step: "data", message: "Choose a different action for the existing files or go back to change the volume." };
+    }
+    return { valid: true };
+  };
   const updateNext = (stepId) => {
-    next.disabled = stepId === "volume" && !volumeChanged();
+    next.disabled = stepId === "volume" && !validateSelection(stepId).valid;
   };
   const updatePreview = () => {
     form.querySelectorAll("[data-vcf-storage-proposed]").forEach((element) => {
@@ -14528,28 +14548,23 @@ function initializeVcfStorageWizard() {
     onOpen: () => {
       form.reset();
       initialVolume = volume.value;
+      initialPolicy = policy.value;
       updatePreview();
     },
     onStepChange: ({ step }) => updateNext(step.id),
-    validateStep: ({ step }) => {
-      if (step.id === "volume" && !proposedPath()) {
-        return { valid: false, message: "Choose an available storage volume.", field: volume };
-      }
-      if (step.id === "volume" && !volumeChanged()) {
-        return { valid: false, message: "Choose a different storage volume.", field: volume };
-      }
-      if (step.id === "data" && storageChanges() && !policy.value) {
-        return { valid: false, message: "Choose how to handle existing files." };
-      }
-      return { valid: true };
-    },
+    validateStep: ({ step }) => validateSelection(step.id),
     prepareReview: () => {
+      const validation = validateSelection("review");
+      if (!validation.valid) return validation;
       const labels = { move: "Move to the new directory", leave: "Leave at the current location", delete: "Permanently delete after switching" };
       form.querySelector("[data-vcf-storage-policy-review]").textContent = storageChanges()
         ? labels[policy.value]
         : "No change";
+      return { valid: true };
     },
     onSubmit: async () => {
+      const validation = validateSelection("review");
+      if (!validation.valid) return validation;
       const body = new FormData(form);
       if (!storageChanges()) body.set("storage_migration_policy", "leave");
       const response = await fetch(form.action, {
