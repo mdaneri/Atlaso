@@ -21,7 +21,7 @@ dependencies = [
   "python-multipart>=0.0.34",
   "sqlalchemy>=2.1.9",
   "uvicorn[standard]>=0.55.0",
-  "vcf-sdk==9.1.2.0",
+  "vcf-sdk==9.1.1.0",
 ]
 
 [project.scripts]
