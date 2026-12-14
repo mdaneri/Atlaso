@@ -5422,6 +5422,15 @@ only the management policy-routing state. A successful global Apply stores that 
 baseline; a later edit remains pending until the next Apply. When the route target is the effective flagged management
 listener, also confirm <code>ip route show default</code> (or <code>ip -6 route show default</code>) names the same gateway and interface, and
 that <code>atlaso-wan.service</code> is enabled for reboot replay.</p>
+<p>For a controlled reconnect check of an enabled IPv4 default on the flagged Access management interface, record the
+last-applied gateway, interface, and metric, then reconnect that interface. Once carrier and its eligible address return,
+check <code>ip -4 route show default table main</code> and <code>ip -4 route show default table 200</code>. Both tables should contain the
+applied route with the same gateway, interface, and metric. Confirm the link and address with <code>ip link show dev &lt;interface&gt;</code>
+and <code>ip -4 address show dev &lt;interface&gt;</code>, then verify Atlaso can reach a known external IPv4 address. Recovery runs
+from link and address events, with watcher rescans as a fallback. Recovery preserves competing routes and waits for
+Network or Routing &amp; WAN Apply and any pending recovery to finish. It restores only the route entries. Test DNS
+separately after outbound IP connectivity succeeds. If an upgrade left the previous watcher process running,
+a reboot or Network Apply loads the updated watcher before the next reconnect.</p>
 <p>For a same-interface gateway, first verify that Atlaso itself reaches an external IPv4 address and that the reviewed
 IPv4 default route in table <code>200</code> names the intended upstream gateway and Access interface. From a controlled client on
 that subnet, confirm it has only the intended default path, <code>ip route get &lt;external-ip&gt;</code> selects Atlaso's address, and
