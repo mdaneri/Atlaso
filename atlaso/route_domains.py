@@ -1,11 +1,13 @@
 """Maintain local-source routing rules from applied, identity-bound network intent.
 
-Routes remain owned by networkd and WAN Apply. This service only owns canonical
+Routes remain owned by networkd and WAN Apply. This service owns canonical
 protocol-2 source pairs in priorities 5000--5999 and terminal/exemption rules
 in 6000--6004. The kernel
 protocol deliberately exempts these rules from systemd-networkd v257's foreign
 rule cleanup without changing its global policy. It does not confer ownership
-of kernel rules outside these slots. The service never consumes desired state.
+of kernel rules outside these slots. Link and address observations also trigger
+recovery of missing defaults from the last-applied WAN configuration. The
+service never consumes desired state.
 """
 
 from __future__ import annotations
@@ -34,6 +36,7 @@ from typing import Any
 INTENT_PATH = Path("/etc/atlaso/route-domains.json")
 LOCK_PATH = Path("/run/atlaso-route-domains.lock")
 IP_COMMAND = "/usr/sbin/ip"
+WAN_RUNTIME_PATH = Path("/etc/atlaso/wan/atlaso-wan.conf")
 PROTOCOL = 2
 # IPv4 source discovery keeps the original main lookup first. These slots
 # precede exact source rules, but match only a locally originated zero source.
@@ -1196,6 +1199,22 @@ def event_requires_rescan(data: bytes, truncated: bool = False) -> bool:
     return False
 
 
+def recover_wan_defaults() -> None:
+    """Run bounded default-route recovery outside the source-rule mutation lock."""
+    if not os.path.lexists(WAN_RUNTIME_PATH):
+        return
+    try:
+        result = subprocess.run(
+            ["/opt/atlaso/bin/atlaso-helper", "wan", "recover-defaults", "--real"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            check=False, timeout=50,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ReconcileError("WAN default recovery helper unavailable or timed out") from exc
+    if result.returncode:
+        raise ReconcileError("WAN defaults could not be recovered from applied state")
+
+
 def monitor() -> None:
     """Subscribe before the initial snapshot and periodically repair event loss."""
     with socket.socket(linux_attribute(socket, "AF_NETLINK"), socket.SOCK_RAW, linux_attribute(socket, "NETLINK_ROUTE")) as events:
@@ -1208,6 +1227,7 @@ def monitor() -> None:
             if pending or time.monotonic() >= deadline:
                 try:
                     reconcile()
+                    recover_wan_defaults()
                     previous_error = ""
                 except (ReconcileError, OSError) as exc:
                     message = str(exc) if isinstance(exc, ReconcileError) else "routing-domain system operation failed"

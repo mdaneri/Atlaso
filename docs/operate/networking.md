@@ -679,6 +679,16 @@ baseline; a later edit remains pending until the next Apply. When the route targ
 listener, also confirm `ip route show default` (or `ip -6 route show default`) names the same gateway and interface, and
 that `atlaso-wan.service` is enabled for reboot replay.
 
+For a controlled reconnect check of an enabled IPv4 default on the flagged Access management interface, record the
+last-applied gateway, interface, and metric, then reconnect that interface. Once carrier and its eligible address return,
+check `ip -4 route show default table main` and `ip -4 route show default table 200`. Both tables should contain the
+applied route with the same gateway, interface, and metric. Confirm the link and address with `ip link show dev <interface>`
+and `ip -4 address show dev <interface>`, then verify Atlaso can reach a known external IPv4 address. Recovery runs
+from link and address events, with watcher rescans as a fallback. Recovery preserves competing routes and waits for
+Network or Routing & WAN Apply and any pending recovery to finish. It restores only the route entries. Test DNS
+separately after outbound IP connectivity succeeds. If an upgrade left the previous watcher process running,
+a reboot or Network Apply loads the updated watcher before the next reconnect.
+
 For a same-interface gateway, first verify that Atlaso itself reaches an external IPv4 address and that the reviewed
 IPv4 default route in table `200` names the intended upstream gateway and Access interface. From a controlled client on
 that subnet, confirm it has only the intended default path, `ip route get <external-ip>` selects Atlaso's address, and
