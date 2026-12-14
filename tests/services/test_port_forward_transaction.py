@@ -793,7 +793,7 @@ def test_wan_boot_replay_defers_forwarding_while_group_journal_is_pending(transa
         """
         yield Path(path)
 
-    def handle_config(action, path, *, replay=False, defer_forwarding=False):
+    def handle_config(action, path, *, replay=False, defer_forwarding=False, include_handoff_held_sources=False):
         """Capture replay forwarding behavior without changing the host.
 
         Args:
@@ -801,8 +801,9 @@ def test_wan_boot_replay_defers_forwarding_while_group_journal_is_pending(transa
             path: Replay configuration path.
             replay: Whether this is a boot replay.
             defer_forwarding: Whether publication owns forwarding activation.
+            include_handoff_held_sources: Whether a protected handoff admits held sources.
         """
-        calls.append((action, replay, defer_forwarding))
+        calls.append((action, replay, defer_forwarding, include_handoff_held_sources))
         return 0
 
     monkeypatch.setattr(helper, "_wan_replay_config", replay_config)
@@ -810,7 +811,7 @@ def test_wan_boot_replay_defers_forwarding_while_group_journal_is_pending(transa
     monkeypatch.setattr(helper, "_handle_wan_config", handle_config)
 
     assert helper._handle_wan("restore", [str(helper.WAN_RUNTIME_CONFIG_PATH)]) == 0
-    assert calls == [("restore", True, True)]
+    assert calls == [("restore", True, True, False)]
     assert "net.ipv4.ip_forward = 0" in helper.WAN_SYSCTL_PATH.read_text()
 
 
