@@ -439,11 +439,12 @@ def test_legacy_rollback_retires_seed_only_without_table_selector(
 
 
 @pytest.mark.parametrize("seeds_present", [True, False])
+@pytest.mark.parametrize("with_default", [True, False])
 @pytest.mark.parametrize(
     "failure", [None, "missing_restored_route", "missing_main_rule", "foreign_selector", "changed_reserved_rule"],
 )
 def test_dhcp_legacy_rollback_accepts_only_canonical_source_discovery_pair(
-    monkeypatch, tmp_path, failure, seeds_present,
+    monkeypatch, tmp_path, failure, seeds_present, with_default,
 ):
     """A DHCP rollback may retire its route seeds with the exact safe discovery pair.
 
@@ -452,6 +453,7 @@ def test_dhcp_legacy_rollback_accepts_only_canonical_source_discovery_pair(
         tmp_path: Isolated prior-intent path.
         failure: Optional defect in the reserved rule shape or another table selector.
         seeds_present: Whether the captured table still contains its seed routes.
+        with_default: Whether DHCP previously provided a default gateway.
     """
     helper = load_helper_module()
     journal_routes = [
@@ -462,6 +464,12 @@ def test_dhcp_legacy_rollback_accepts_only_canonical_source_discovery_pair(
          "scope": "link", "table": 100, "preferred_source": "192.0.2.177",
          "protocol": "dhcp", "holdover_metric": 2049},
     ]
+    if with_default:
+        journal_routes.insert(0, {
+            "destination": "0.0.0.0/0", "gateway": "192.0.2.1", "metric": 1024,
+            "scope": "global", "table": 100, "preferred_source": "192.0.2.177",
+            "protocol": "dhcp", "holdover_metric": 2049,
+        })
     state = {
         "previous_management_routing": {"eth0": {
             "mac": "02:00:00:00:00:01", "table": 100,
@@ -475,14 +483,14 @@ def test_dhcp_legacy_rollback_accepts_only_canonical_source_discovery_pair(
     }
     seed_rows = [
         {"dst": route["destination"], "dev": "eth0", "table": 100,
-         "gateway": "", "metric": 2050 + index,
-         "protocol": "2", "scope": "link", "prefsrc": "192.0.2.177"}
+         "gateway": route["gateway"], "metric": 2050 + index,
+         "protocol": "2", "scope": route["scope"], "prefsrc": "192.0.2.177"}
         for index, route in enumerate(journal_routes)
     ]
     main_rows = [
         {"dst": route["destination"], "dev": "eth0", "table": 254,
-         "metric": route["metric"], "protocol": route["protocol"],
-         "scope": "link", "prefsrc": route["preferred_source"]}
+         "gateway": route["gateway"], "metric": route["metric"], "protocol": route["protocol"],
+         "scope": route["scope"], "prefsrc": route["preferred_source"]}
         for route in journal_routes
     ]
     observed_seeds = seed_rows if seeds_present else []
@@ -521,7 +529,7 @@ def test_dhcp_legacy_rollback_accepts_only_canonical_source_discovery_pair(
             state, tmp_path / "state.json", require_replacement=True,
             allow_unselected_legacy=True,
         )
-        assert len(commands) == (2 if seeds_present else 0)
+        assert len(commands) == (len(journal_routes) if seeds_present else 0)
         assert state["transition_seed_routes"] == []
     else:
         with pytest.raises(ValueError, match="replacement management route is not ready"):
@@ -531,6 +539,88 @@ def test_dhcp_legacy_rollback_accepts_only_canonical_source_discovery_pair(
             )
         assert commands == []
         assert state["transition_seed_routes"]
+
+
+@pytest.mark.parametrize("selector", ["fallback", "source", "ingress", "unsafe_fallback"])
+@pytest.mark.parametrize("main_connected", [True, False])
+def test_same_address_ipv4_handoff_retires_seeds_with_unbound_fallback(
+    monkeypatch, tmp_path, selector, main_connected,
+):
+    """Retire old DHCP seeds after exact source migration to the Access table.
+
+    Args:
+        monkeypatch: Replace native route and rule observations.
+        tmp_path: Isolated handoff journal path.
+        selector: Remaining lookup policy for old table 100.
+        main_connected: Whether the new on-link prefix covers the old DHCP host route.
+    """
+    helper = load_helper_module()
+    source = "192.0.2.177"
+    gateway = "192.0.2.1"
+    routes = [
+        {"destination": destination, "gateway": via, "scope": scope, "protocol": protocol,
+         "metric": 1024, "table": 100, "preferred_source": source, "holdover_metric": 2049}
+        for destination, via, scope, protocol in (
+            ("192.0.2.0/24", "", "link", "kernel"),
+            (f"{gateway}/32", "", "link", "dhcp"),
+            ("0.0.0.0/0", gateway, "global", "dhcp"),
+        )
+    ]
+    seeds = [{"name": "eth0", **route, "seed_metric": 2050 + index}
+             for index, route in enumerate(routes)]
+    state = {
+        "previous_management_routing": {"eth0": {"cidrs": [f"{source}/24"], "table": 100,
+                                                "mac": "02:00:00:00:00:01", "routes": routes}},
+        "transition_seed_routes": seeds,
+    }
+    rules = [
+        {"priority": 4998, "src": "0.0.0.0", "iif": "lo", "table": "254", "protocol": "2"},
+        {"priority": 4999, "src": "0.0.0.0", "iif": "lo", "table": "100", "protocol": "2",
+         "suppress_prefixlen": 0 if selector != "unsafe_fallback" else 1},
+        {"priority": 5000, "src": source, "iif": "lo", "table": "200", "protocol": "2"},
+        {"priority": 6004, "src": "all", "iif": "lo", "action": "7", "protocol": "2"},
+    ]
+    if selector == "source":
+        rules[2]["table"] = "100"
+    if selector == "ingress":
+        rules.append({"priority": 1000, "iif": "eth1", "table": "100", "protocol": "2"})
+    observed = [
+        {"dst": row["destination"], "gateway": row["gateway"], "dev": "eth0",
+         "table": 100, "protocol": "kernel", "metric": row["seed_metric"]}
+        for row in seeds
+    ]
+    main = [
+        {"dst": "192.0.2.0/24", "dev": "eth0", "table": 254, "scope": "link",
+         "prefsrc": source, "protocol": "kernel"}
+    ] if main_connected else []
+    monkeypatch.setattr(helper, "_transition_route_rows",
+                        lambda _name, _family, table: observed if table == 100 else main)
+    addresses = [{"ifname": "eth0", "address": "02:00:00:00:00:01", "addr_info": [{"local": source}]}]
+
+    def observe(command):
+        """Report the same address on the original MAC and the supplied rules.
+
+        Args:
+            command: Fixed native address or policy rule inventory request.
+        """
+        rows = addresses if command[2] == "address" else rules
+        return subprocess.CompletedProcess(command, 0, json.dumps(rows), "")
+
+    monkeypatch.setattr(helper, "_network_observation_command", observe)
+    commands = []
+    monkeypatch.setattr(helper, "_run", lambda command: commands.append(command)
+                        or subprocess.CompletedProcess(command, 0, "", ""))
+    monkeypatch.setattr(helper, "_durable_management_handoff_state_write", lambda *_args: None)
+
+    if selector == "fallback" and main_connected:
+        helper._wait_and_retire_transition_routes(state, tmp_path / "state.json", attempts=1)
+        assert commands == [helper._transition_route_command("del", row) for row in seeds]
+        assert state["transition_seed_routes"] == []
+    else:
+        with pytest.raises(ValueError, match="replacement management route is not ready"):
+            helper._wait_and_retire_transition_routes(state, tmp_path / "state.json", attempts=1)
+        assert not commands
+        assert state["transition_seed_routes"] == seeds
 
 
 @pytest.mark.parametrize("selector_present", [False, True])
@@ -556,7 +646,10 @@ def test_same_address_domain_migration_retires_only_after_old_selector_disappear
                  "protocol": "kernel"}]
     monkeypatch.setattr(helper, "_transition_route_rows", lambda *_args: observed)
     monkeypatch.setattr(helper, "_transition_old_source_absent", lambda *_args: False)
-    monkeypatch.setattr(helper, "_transition_table_unselected", lambda *_args: not selector_present)
+    rules = [{"priority": 5000, "src": "fe80::10", "table": "100" if selector_present else "200",
+              "iif": "lo", "protocol": "2"}]
+    monkeypatch.setattr(helper, "_network_observation_command", lambda command:
+                        subprocess.CompletedProcess(command, 0, json.dumps(rules), ""))
     commands = []
     monkeypatch.setattr(helper, "_run", lambda command: commands.append(command)
                         or subprocess.CompletedProcess(command, 0, "", ""))

@@ -35518,13 +35518,66 @@ def _restored_legacy_route_baseline(state: dict) -> bool:
             and not ROUTE_DOMAIN_CONFIG_PATH.exists() and not ROUTE_DOMAIN_CONFIG_PATH.is_symlink())
 
 
-def _transition_table_unselected(family: int, table: int, *, legacy_route: dict | None = None) -> bool:
+def _transition_main_covers_seed(row: dict, *, legacy_rollback: bool) -> bool:
+    """Prove the earlier main lookup covers the retiring IPv4 seed.
+
+    Args:
+        row: Original management route recorded in the transition journal.
+        legacy_rollback: Require the exact restored route rather than a static successor.
+    """
+    destination = ip_network(row["destination"])
+    if destination.prefixlen == 0 and not legacy_rollback:
+        # The only remaining table-100 lookup suppresses a default.
+        return True
+
+    source = row.get("preferred_source")
+    protocol = _transition_route_protocol(row.get("protocol"))
+    if destination.prefixlen == 0:
+        if protocol != "dhcp" or not row.get("gateway") or row.get("scope") != "global":
+            return False
+    else:
+        on_link_protocols = {"kernel", "dhcp"} if legacy_rollback else {"kernel", "dhcp", "static"}
+        if not source or row.get("scope") != "link" or row.get("gateway") or protocol not in on_link_protocols:
+            return False
+
+    for route in _transition_route_rows(row["name"], 4, 254):
+        if (str(route.get("prefsrc") or "") != (source or "")
+                or route.get("scope", "global") != row["scope"]
+                or str(route.get("gateway") or "") != row["gateway"]
+                or route.get("multipath") or route.get("nhid") is not None
+                or route.get("from", "all") != "all"):
+            continue
+        native_protocol = _transition_route_protocol(route.get("protocol"))
+        if legacy_rollback:
+            if native_protocol != protocol or route.get("metric", 0) != row["metric"]:
+                continue
+        elif native_protocol not in {"kernel", "static", "dhcp"}:
+            continue
+        expected = row
+        if not legacy_rollback and destination.prefixlen == 32 and protocol == "dhcp":
+            # A static on-link prefix replaces DHCP's redundant gateway host route.
+            native_destination = route.get("dst", "default")
+            if native_destination == "default":
+                continue
+            prefix = ip_network(native_destination, strict=False)
+            if (prefix.version == 4 and prefix.prefixlen and destination.subnet_of(prefix)
+                    and ip_address(source) in prefix):
+                expected = {**row, "destination": str(prefix)}
+        if _transition_route_successor(expected, route, set()):
+            return True
+    return False
+
+
+def _transition_table_unselected(
+    family: int, table: int, *, route: dict | None = None, legacy_rollback: bool = False,
+) -> bool:
     """Prove that retirement leaves no lookup depending on the seed route.
 
     Args:
         family: IP version to inspect.
         table: Route table that must have no live selector.
-        legacy_route: Original route when rolling back to a proven pre-guard baseline.
+        route: Seed eligible for the narrowly scoped unbound IPv4 fallback check.
+        legacy_rollback: Whether this is rollback to a proven pre-guard baseline.
     """
     result = _network_observation_command(["ip", "-N", "-j", "-details", f"-{family}", "rule", "show"])
     if result.returncode:
@@ -35539,12 +35592,11 @@ def _transition_table_unselected(family: int, table: int, *, legacy_route: dict 
     selectors = [row for row in rows if str(row.get("table")) == str(table)]
     if not selectors:
         return True
-    if family != 4 or table != 100 or legacy_route is None:
+    if family != 4 or table != MANAGEMENT_ROUTE_TABLE_ID or route is None:
         return False
 
-    # The guard's unbound lookup tries main first. Keep the guard installed
-    # until rollback finishes, and accept its table-100 fallback only once
-    # the original on-link route is again available through that earlier rule.
+    # Prove only the owned unbound pair remains. The main lookup runs first and
+    # the fallback cannot select a default or serve an explicitly bound source.
     main_rule = {"priority": 4998, "src": "0.0.0.0", "iif": "lo", "table": "254", "protocol": "2"}
     fallback_rule = {**main_rule, "priority": 4999, "table": "100", "suppress_prefixlen": 0}
     actual_rules = []
@@ -35566,20 +35618,7 @@ def _transition_table_unselected(family: int, table: int, *, legacy_route: dict 
     if len(selectors) != 1 or sorted(actual_rules, key=lambda row: row["priority"]) != [main_rule, fallback_rule]:
         return False
 
-    source = legacy_route.get("preferred_source")
-    protocol = _transition_route_protocol(legacy_route.get("protocol"))
-    if (not source or legacy_route.get("scope") != "link" or legacy_route.get("gateway")
-            or legacy_route["destination"] == "0.0.0.0/0" or protocol not in {"kernel", "dhcp"}):
-        return False
-    return any(
-        route.get("prefsrc") == source and route.get("scope") == "link"
-        and route.get("metric", 0) == legacy_route["metric"]
-        and _transition_route_protocol(route.get("protocol")) == protocol
-        and not route.get("gateway") and not route.get("multipath") and route.get("nhid") is None
-        and route.get("from", "all") == "all"
-        and _transition_route_successor(legacy_route, route, set())
-        for route in _transition_route_rows(legacy_route["name"], family, 254)
-    )
+    return _transition_main_covers_seed(route, legacy_rollback=legacy_rollback)
 
 
 def _transition_old_source_absent(name: str, mac: str, cidrs: list[str], family: int) -> bool:
@@ -35802,11 +35841,15 @@ def _retire_transition_routes(
             old_source_absent = (allow_disappeared_source and _transition_old_source_absent(
                 row["name"], evidence["mac"], evidence["cidrs"], family,
             ))
-            if allow_unselected_legacy and state.get("previous_source_transition_guard") is False:
-                table_unselected = _transition_table_unselected(family, row["table"], legacy_route=row)
-            else:
-                table_unselected = ((allow_unselected_legacy or allow_unselected_after_reconcile)
-                                    and _transition_table_unselected(family, row["table"]))
+            legacy_without_guard = allow_unselected_legacy and state.get("previous_source_transition_guard") is False
+            table_unselected = (
+                (allow_unselected_legacy or allow_unselected_after_reconcile)
+                and _transition_table_unselected(
+                    family, row["table"],
+                    route=row if legacy_without_guard or allow_unselected_after_reconcile else None,
+                    legacy_rollback=legacy_without_guard,
+                )
+            )
             if not old_source_absent and not table_unselected:
                 destination = ip_network(row["destination"])
                 matching_destination = []
