@@ -931,11 +931,13 @@ def test_native_command_limits_kill_or_reap_child_without_exposing_output(monkey
     assert process.killed == (failure != "exit")
 
 
-def test_monitor_rescans_receive_overflow_without_waiting_period(monkeypatch):
-    """ENOBUFS cannot leave a missed lease change stale until another event.
+@pytest.mark.parametrize("overflow", [False, True])
+def test_monitor_recovers_on_carrier_event_and_receive_overflow(monkeypatch, overflow):
+    """Link events and event loss trigger WAN recovery after source reconciliation.
 
     Args:
         monkeypatch: Pytest fixture replacing native operations with controlled observations.
+        overflow: Simulate lost events instead of a netlink link-state notification.
     """
     class StopMonitor(Exception):
         """End the controlled monitor after its overflow recovery snapshot."""
@@ -976,24 +978,27 @@ def test_monitor_rescans_receive_overflow_without_waiting_period(monkeypatch):
             Args:
                 *_args: Unused positional arguments required by the mocked native interface.
             """
-            raise OSError(errno.ENOBUFS, "overflow")
+            if overflow:
+                raise OSError(errno.ENOBUFS, "overflow")
+            return struct.pack("=IHHII", 16, 16, 0, 0, 0), [], 0, (0, 0)
 
     calls = []
 
-    def snapshot():
-        """Stop after proving overflow caused the second full reconciliation."""
-        calls.append(True)
-        if len(calls) == 2:
+    def recover():
+        """Stop after observing recovery following the second source reconciliation."""
+        calls.append("wan")
+        if calls.count("wan") == 2:
             raise StopMonitor
 
     monkeypatch.setattr(domains.socket, "AF_NETLINK", 16, raising=False)
     monkeypatch.setattr(domains.socket, "NETLINK_ROUTE", 0, raising=False)
     monkeypatch.setattr(domains.socket, "socket", lambda *_args: FakeSocket())
     monkeypatch.setattr(domains.select, "select", lambda *_args: ([True], [], []))
-    monkeypatch.setattr(domains, "reconcile", snapshot)
+    monkeypatch.setattr(domains, "reconcile", lambda: calls.append("source"))
+    monkeypatch.setattr(domains, "recover_wan_defaults", recover)
     with pytest.raises(StopMonitor):
         domains.monitor()
-    assert len(calls) == 2
+    assert calls == ["source", "wan", "source", "wan"]
 
 
 def test_rules_use_only_literal_ip_command_arguments():

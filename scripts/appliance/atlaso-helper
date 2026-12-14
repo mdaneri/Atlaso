@@ -145,7 +145,7 @@ COMMANDS: dict[str, set[str]] = {
         "apply-root-password",
     },
     "console": {"disable-services", "recover-management-plane", "restore-services", "status"},
-    "wan": {"validate", "apply", "restore", "reconcile-nat"},
+    "wan": {"validate", "apply", "restore", "reconcile-nat", "recover-defaults"},
     "nat": {"validate", "apply", "restore", "status", "validate-publishing", "apply-publishing", "acknowledge-publishing", "recover-publishing"},
 }
 
@@ -213,6 +213,7 @@ NO_PATH_ACTIONS = {
     ("network", "address-status"),
     ("nat", "status"),
     ("wan", "reconcile-nat"),
+    ("wan", "recover-defaults"),
     ("dnsmasq", "leases"),
     ("dnsmasq", "logs"),
     ("dnsmasq", "reload"),
@@ -3231,6 +3232,16 @@ def _restore_resolver_wan_defaults(interface_name: str, routes: list[tuple[int, 
         if time.monotonic() >= deadline:
             raise ValueError("networkd did not settle before WAN default recovery")
         time.sleep(0.25)
+    _add_missing_wan_defaults(interface_name, routes)
+
+
+def _add_missing_wan_defaults(interface_name: str, routes: list[tuple[int, int, str, int]]) -> None:
+    """Restore exact defaults without replacing or competing with another owner.
+
+    Args:
+        interface_name: Admitted interface whose native link has settled.
+        routes: Last-applied route identities to read back or restore.
+    """
     failures = []
     for route in routes:
         family, table, gateway, metric = route
@@ -13072,13 +13083,16 @@ def _handle_appliance_settings(action: str, args: list[str]) -> int:
     # The resolver reload can drop WAN's foreign routes before any later
     # Settings step succeeds. Recover them even if resolver publication rolls back.
     try:
-        routes = (_resolver_wan_default_routes(management_interface)
-                  if _management_resolver_network_path(management_interface) is not None else [])
-        try:
-            resolver = (_configure_dhcp_resolver(management_interface) if resolver_mode == "dhcp"
-                        else _configure_resolver(management_interface, resolver_servers, domains))
-        finally:
-            _restore_resolver_wan_defaults(management_interface, routes)
+        lock = (_network_transaction_lock(wait_seconds=30)
+                if fcntl is not None and os.geteuid() == 0 else nullcontext())
+        with lock:
+            routes = (_resolver_wan_default_routes(management_interface)
+                      if _management_resolver_network_path(management_interface) is not None else [])
+            try:
+                resolver = (_configure_dhcp_resolver(management_interface) if resolver_mode == "dhcp"
+                            else _configure_resolver(management_interface, resolver_servers, domains))
+            finally:
+                _restore_resolver_wan_defaults(management_interface, routes)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(f"Appliance Settings resolver/WAN transition failed: {exc}", file=sys.stderr)
         return 1
@@ -16070,6 +16084,10 @@ def _wait_network_addresses(
     raise ValueError("Unable to verify candidate addresses: " + detail)
 
 
+class _RoutingMutationBusy(ValueError):
+    """Another helper already holds routing mutation admission."""
+
+
 def _acquire_network_transaction_lock(descriptor: int, *, wait_seconds: float = 0) -> None:
     """Acquire the admitted lock, optionally waiting for a short-lived observer.
 
@@ -16085,7 +16103,7 @@ def _acquire_network_transaction_lock(descriptor: int, *, wait_seconds: float = 
         except BlockingIOError as exc:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise ValueError("network transaction is still owned by a live helper") from exc
+                raise _RoutingMutationBusy("network transaction is still owned by a live helper") from exc
             time.sleep(min(0.05, remaining))
 
 
@@ -17945,10 +17963,13 @@ def _applied_wan_network_state(*, include_handoff_held_sources: bool = False) ->
         if hold["interface"]["table"] == MANAGEMENT_ROUTE_TABLE_ID
     } if include_handoff_held_sources else set()
     prefixes = set()
+    carrier_links = set()
     for link in snapshot["addresses"]:
         admitted = interfaces.get(link["ifname"])
         if admitted is None or link.get("address", "").lower() != admitted["mac"]:
             continue
+        if {"UP", "LOWER_UP"}.issubset(link.get("flags", [])):
+            carrier_links.add(link["ifname"])
         for address in link.get("addr_info", []):
             source = str(ip_address(address["local"]))
             held_candidate = (
@@ -17980,7 +18001,7 @@ def _applied_wan_network_state(*, include_handoff_held_sources: bool = False) ->
                                     or (protocol in {"3", "boot", ""} and metric == (0 if family == 4 else 1024))):
                 connected.setdefault(key, set()).add(metric)
     return {"connected": connected, "prefixes": prefixes,
-            "sources": snapshot["sources"],
+            "sources": snapshot["sources"], "carrier_links": carrier_links,
             "default_routes": [
                 {**route, "family": family}
                 for family in (4, 6) for route in snapshot["routes"][str(family)]
@@ -19640,7 +19661,7 @@ def _nat_transaction_lock():
             try:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
-                raise ValueError("NAT transaction is busy; retry after the active operation") from exc
+                raise _RoutingMutationBusy("NAT transaction is busy; retry after the active operation") from exc
             try:
                 yield
             finally:
@@ -20000,6 +20021,53 @@ def _reconcile_startup_nat() -> int:
     return _apply_wan_nat(parsed, allow_identity_quarantine=True)
 
 
+def _wan_default_recovery_blocked() -> bool:
+    """Defer background route recovery while a protected transaction owns state."""
+    return any(os.path.lexists(path) for path in (
+        NETWORK_TRANSACTION_DIR / "state.json",
+        MANAGEMENT_HANDOFF_STATE_PATH,
+        NAT_RUNTIME_CONFIG_PATH.with_suffix(".publishing-recovery.json"),
+    )) or _factory_reset_runtime_cleanup_is_admitted()
+
+
+def _recover_reconnected_wan_defaults() -> None:
+    """Restore already applied mirrored defaults on an eligible reconnected link."""
+    if not os.path.lexists(WAN_RUNTIME_CONFIG_PATH) or _wan_default_recovery_blocked():
+        return
+    defaults = _applied_mirrored_wan_defaults()
+    if not any(not _resolver_wan_default_present(name, route)
+               for name, routes in defaults.items() for route in routes):
+        return
+    try:
+        # Do not contend with Apply on the healthy path. Paired publishing
+        # acquires NAT before Network, so take both locks in that order.
+        with _nat_transaction_lock(), _network_transaction_lock():
+            if _wan_default_recovery_blocked():
+                return
+            defaults = _applied_mirrored_wan_defaults()
+            if not defaults:
+                return
+            network = _applied_wan_network_state()
+            if network is None:
+                return
+            state = _network_observation_command(["networkctl", "--json=short", "list"])
+            if state.returncode:
+                raise ValueError("unable to observe networkd configuration")
+            configured = {row["Name"] for row in json.loads(state.stdout)["Interfaces"]
+                          if row.get("AdministrativeState") == "configured"}
+            for name in defaults.keys() & network["carrier_links"] & configured:
+                if network["management_ui"].get(name) is not True:
+                    continue
+                prefixes = [prefix for owner, prefix in network["prefixes"] if owner == name]
+                gateways = _usable_management_default_gateways(prefixes, [route[2] for route in defaults[name]])
+                routes = [route for route in defaults[name] if route[2] in gateways]
+                if not _wan_default_recovery_blocked():
+                    _add_missing_wan_defaults(name, routes)
+    except _RoutingMutationBusy:
+        # A link event can precede Apply completion. The watcher rescans later.
+        return
+
+
 def _handle_wan(
     action: str, args: list[str], *, replay: bool = False, defer_forwarding: bool = False,
     include_handoff_held_sources: bool = False,
@@ -20027,22 +20095,26 @@ def _handle_wan(
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    if action == "restore":
-        try:
-            defer_forwarding = defer_forwarding or _publishing_wan_journal_pending()
-        except (OSError, ValueError, json.JSONDecodeError) as exc:
-            print(f"Routes & WAN publishing recovery is unavailable: {exc}", file=sys.stderr)
-            return 1
-        with _wan_replay_config(str(config_path)) as replay_path:
-            return _handle_wan_config(action, replay_path, replay=True, defer_forwarding=defer_forwarding)
+    # Leave synchronous validation read-only. The live lock also protects
+    # the persisted WAN snapshot used by background reconnect recovery.
+    lock = (_network_transaction_lock(wait_seconds=30)
+            if action in {"apply", "restore"} and fcntl is not None and os.geteuid() == 0 else nullcontext())
+    try:
+        with lock:
+            if action == "restore":
+                defer_forwarding = defer_forwarding or _publishing_wan_journal_pending()
+                with _wan_replay_config(str(config_path)) as replay_path:
+                    return _handle_wan_config(
+                        action, replay_path, replay=True, defer_forwarding=defer_forwarding,
+                        include_handoff_held_sources=include_handoff_held_sources,
+                    )
             return _handle_wan_config(
-                action, replay_path, replay=True, defer_forwarding=defer_forwarding,
+                action, config_path, replay=replay, defer_forwarding=defer_forwarding,
                 include_handoff_held_sources=include_handoff_held_sources,
             )
-    return _handle_wan_config(
-        action, config_path, replay=replay, defer_forwarding=defer_forwarding,
-        include_handoff_held_sources=include_handoff_held_sources,
-    )
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        print(f"Routes & WAN operation failed: {exc}", file=sys.stderr)
+        return 1
 
 
 def _handle_wan_config(
@@ -38689,7 +38761,10 @@ def _apply_management_handoff(payload: dict) -> int:
                       if payload.get("nat_config_path") else None)
         if nat_intent is not None and len(nat_intent) > 2_000_000:
             raise ValueError("Traffic Publishing handoff snapshot exceeds its size bound")
-        state = _snapshot_management_handoff(payload)
+        lock = (_network_transaction_lock(wait_seconds=30)
+                if fcntl is not None and os.geteuid() == 0 else nullcontext())
+        with lock:
+            state = _snapshot_management_handoff(payload)
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         marker_exists = MANAGEMENT_HANDOFF_STATE_PATH.is_file()
         cleanup_error = ""
@@ -39853,6 +39928,14 @@ def main(argv: list[str]) -> int:
 
     if (group, action) == ("nat", "status"):
         return _handle_nat(action, normalized_args)
+    if (group, action) == ("wan", "recover-defaults"):
+        if args or not real_apply or os.geteuid() != 0:
+            return 2
+        try:
+            _recover_reconnected_wan_defaults()
+        except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired):
+            return 1
+        return 0
     if real_apply and (group, action) == ("vcf-backups", "status"):
         return _handle_vcf_backups(action, normalized_args)
     if real_apply and (group, action) == ("ntpd", "status"):
