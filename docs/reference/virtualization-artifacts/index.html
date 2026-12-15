@@ -5099,7 +5099,8 @@ conflicting disks.</p>
 Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner. Register the runner with the
 <code>atlaso-vmware-workstation</code> label in the private build repository. Provide a builder-owned mode-0700
 <code>/srv/atlaso-build</code> with at least 140 GiB free and verify the Workstation NAT and host-only networks. Leave the
-production appliance networks for the OVF import.</p>
+production appliance networks for the OVF import. The build guest uses DHCP for DNS and passes an empty static DNS
+list to the Packer template, including templates from earlier signed releases.</p>
 <ol>
 <li>In the private build repository, create the <code>vmware-build</code> environment restricted to <code>main</code>. Add the
    <code>OP_SERVICE_ACCOUNT_TOKEN</code> environment secret with Read access to the <code>Atlaso Installer CI</code> 1Password Environment.
