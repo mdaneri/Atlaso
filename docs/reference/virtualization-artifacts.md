@@ -347,6 +347,8 @@ production appliance networks for the OVF import.
 
 If a run fails, retain its exact runner directory and original intent and ownership records under
 `/srv/atlaso-build` for diagnosis. Verify the state of the original VM before recovering or removing its files.
+A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Raw Packer output
+stays off the job log and is discarded.
 A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
 [protected release procedure](#protected-release-runners).
 

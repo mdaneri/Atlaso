@@ -22,6 +22,7 @@ from scripts.virtualization.workstation_credentials import (
     CredentialError,
     load_build_passwords,
 )
+from scripts.virtualization.workstation_packer_diagnostics import read_packer_progress
 from scripts.virtualization.workstation_release import COMMIT, RELEASE_TAG, TRUST_KEY
 
 PHOTON_ISO_URL = "https://packages.broadcom.com/photon/5.0/GA/iso/photon-5.0-dde71ec57.x86_64.iso"
@@ -120,7 +121,8 @@ def _terminate_group(process: subprocess.Popen[bytes]) -> None:
 
 
 def _run(
-    command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None
+    command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None,
+    monitor_packer: bool = False,
 ) -> None:
     """Bound a native command without copying its potentially sensitive output to Actions.
 
@@ -130,6 +132,7 @@ def _run(
         seconds: Timeout for the native command.
         cwd: Invocation-owned working directory.
         env: Optional explicit child environment.
+        monitor_packer: Read machine-readable Packer events to publish fixed diagnostics.
     """
     print(stage, flush=True)
     with subprocess.Popen(
@@ -138,12 +141,15 @@ def _run(
         env=env,
         start_new_session=True,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if monitor_packer else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ) as process:
         try:
-            code = process.wait(timeout=seconds)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            deadline = time.monotonic() + seconds
+            if process.stdout is not None:
+                read_packer_progress(process, process.stdout, deadline)
+            code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError):
             _terminate_group(process)
             raise WorkstationBuildError(f"{stage} stopped before completion.") from None
         if _group_alive(process.pid):
@@ -380,11 +386,14 @@ def build(state: Path, run_id: int) -> Path:
             [sys.executable, "-B", str(TOOL_ROOT / "scripts/check_packer_plugins.py"), "--packer", "packer", template],
             "Verify the resolved VMware plugin", 45, cwd=private, env=settings,
         )
-        for operation, seconds in (("validate", 120), ("build", 7200)):
-            _run(
-                ["packer", operation, f"-var-file={variables}", template],
-                f"Packer {operation}", seconds, cwd=private, env=settings,
-            )
+        _run(
+            ["packer", "validate", f"-var-file={variables}", template], "Packer validate", 120,
+            cwd=private, env=settings,
+        )
+        _run(
+            ["packer", "build", "-machine-readable", f"-var-file={variables}", template], "Packer build", 7200,
+            cwd=private, env=settings, monitor_packer=True,
+        )
         _prove_stopped(vmx)
     except WorkstationProcessError:
         termination_unproven = True
