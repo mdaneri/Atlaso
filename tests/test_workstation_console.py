@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from scripts.virtualization import workstation_console as viewer
+from scripts.virtualization import workstation_console_inspect as inspector
 from scripts.virtualization import workstation_console_worker as worker
 
 UID = 1000
@@ -176,8 +177,8 @@ def test_listener_requires_exact_binding_before_privileged_inspection(monkeypatc
 
 
 def test_refuse_wrong_accepted_socket_owner(monkeypatch):
-    def inspect(args, elevated):
-        assert args[-1] == "( sport = :5901 and dport = :49152 )"
+    def inspect(port, elevated, *, peer):
+        assert (port, peer) == (5901, 49152)
         assert elevated
         return [f"ESTAB 0 0 127.0.0.1:5901 127.0.0.1:49152 {VMWARE.replace('231', '232')}"]
 
@@ -258,3 +259,39 @@ def test_shared_rfb_session_writes_only_negotiation_and_frame_requests(monkeypat
     output.seek(0)
     assert viewer.read_frame(output) == b"P6\n1 1\n255\n\x80\x40\x20"
     assert viewer.read_frame(output) is None
+
+
+@pytest.mark.parametrize("arguments", [
+    ["listener", "5901", "-K"],
+    ["listener", "5901 or sport = :22"],
+    ["peer", "5901", "--kill"],
+    ["peer", "5901", "22"],
+    ["executable", "../../exe"],
+    ["ss", "-K"],
+])
+def test_root_inspector_rejects_unbounded_commands(monkeypatch, arguments):
+    native = Mock()
+    process = Mock()
+    monkeypatch.setattr(inspector.subprocess, "check_output", native)
+    monkeypatch.setattr(inspector, "workstation_process", process)
+    with pytest.raises(ValueError):
+        inspector.inspect(arguments, UID)
+    native.assert_not_called()
+    process.assert_not_called()
+
+
+def test_root_inspector_only_emits_an_owned_workstation_socket(monkeypatch):
+    row = f"ESTAB 0 0 127.0.0.1:5901 127.0.0.1:49152 {VMWARE}"
+    native = Mock(return_value=row + "\n")
+    process = Mock(return_value=True)
+    monkeypatch.setattr(inspector.subprocess, "check_output", native)
+    monkeypatch.setattr(inspector, "workstation_process", process)
+    assert inspector.inspect(["peer", "5901", "49152"], UID) == row
+    native.assert_called_once()
+    assert native.call_args.args[0] == [
+        "/usr/bin/ss", "-H", "-O", "-tnp", "( sport = :5901 and dport = :49152 )",
+    ]
+    process.assert_called_once_with(231, UID)
+    process.return_value = False
+    with pytest.raises(ValueError):
+        inspector.inspect(["peer", "5901", "49152"], UID)

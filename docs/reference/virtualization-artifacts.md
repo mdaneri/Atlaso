@@ -368,12 +368,26 @@ entry or `HostKeyAlias` before connecting. Use an alias without `IdentityFile` o
 The Linux runner must have `cryptography` with the TripleDES compatibility module available to `python3 -I`,
 Workstation in its standard installation, and `ss` from iproute2. The viewer checks the original run and VM intent
 records, native VM inventory, and the VMware process that owns both the loopback listener and the accepted connection.
-On runners where Workstation hides process ownership from `builder`, the maintainer must authorize only the
-read-only inspection commands through noninteractive `sudo`.
+On runners where Workstation hides process ownership from `builder`, install the reviewed
+[console inspector](../../scripts/virtualization/workstation_console_inspect.py) from a trusted administrator
+checkout on the Linux runner. Verify the existing `/usr/local/libexec` directory is owned by root and writable only
+by root. With the destination absent, install the inspector from the reviewed source.
 
-- `/usr/bin/ss -H -O -ltnp` with a `sport = :PORT` filter for the selected VNC port.
-- `/usr/bin/ss -H -O -tnp` with a `( sport = :PORT and dport = :CLIENT_PORT )` filter for the accepted connection.
-- `/usr/bin/readlink /proc/PID/exe` for the VMware process identified by the listener.
+```bash
+sudo install -o root -g root -m 0755 scripts/virtualization/workstation_console_inspect.py \
+  /usr/local/libexec/atlaso-workstation-console-inspect
+```
+
+The inspector uses the runner's system Python and only returns the socket or executable of a builder-owned
+Workstation process on the selected loopback endpoint.
+
+From the runner's administrator session, use `visudo -f /etc/sudoers.d/atlaso-workstation-console` to grant `builder`
+the following single command. Run `visudo -c` to check the full policy. The grant takes effect without a service
+restart.
+
+```sudoers
+builder ALL=(root) NOPASSWD: /usr/local/libexec/atlaso-workstation-console-inspect *
+```
 
 The viewer refuses the connection when it cannot prove ownership. A refused connection leaves the build available
 for diagnosis through its Actions run.

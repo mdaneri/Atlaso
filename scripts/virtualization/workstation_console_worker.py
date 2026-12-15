@@ -28,6 +28,7 @@ FRAME_HEADER = struct.Struct("!4sHHI")
 FRAME_MAGIC = b"AVF1"
 LOOPBACK = "127.0.0.1"
 VMWARE_EXECUTABLE = "/usr/lib/vmware/bin/vmware-vmx"
+INSPECTOR = "/usr/local/libexec/atlaso-workstation-console-inspect"
 INSPECTOR_UNAVAILABLE = 3
 
 
@@ -211,10 +212,10 @@ def vnc_configuration(vmx: Path, uid: int) -> tuple[int, bytes, tuple[int, int]]
     return int(port), password, vmx_identity
 
 
-def privileged_lines(executable: str, *args: str) -> list[str]:
+def privileged_lines(*args: str) -> list[str]:
     """Use only the runner's explicitly configured noninteractive inspection access."""
     try:
-        return native_lines(["/usr/bin/sudo", "-n", "--", executable, *args])
+        return native_lines(["/usr/bin/sudo", "-n", "--", INSPECTOR, *args])
     except (OSError, subprocess.SubprocessError):
         raise InspectorUnavailable("Runner process inspection is unavailable.") from None
 
@@ -232,16 +233,19 @@ def socket_owner(line: str, *, state: str, local: str, peer: str | None = None) 
     return int(owner[1])
 
 
-def socket_lines(args: list[str], elevated: bool) -> list[str]:
+def socket_lines(port: int, elevated: bool, *, peer: int | None = None) -> list[str]:
     """Observe only the selected TCP port or connection tuple."""
+    if peer is None:
+        if elevated:
+            return privileged_lines("listener", str(port))
+        return native_lines(["ss", "-H", "-O", "-ltnp", f"sport = :{port}"])
     if elevated:
-        return privileged_lines("/usr/bin/ss", *args)
-    return native_lines(["ss", *args])
-
+        return privileged_lines("peer", str(port), str(peer))
+    return native_lines(["ss", "-H", "-O", "-tnp", f"( sport = :{port} and dport = :{peer} )"])
 
 def listener_pid(port: int, elevated: bool = False) -> tuple[int, bool]:
     """Require one kernel listener on IPv4 loopback with one VMware owner."""
-    listeners = socket_lines(["-H", "-O", "-ltnp", f"sport = :{port}"], elevated)
+    listeners = socket_lines(port, elevated)
     if len(listeners) != 1:
         raise ConsoleError("The VNC listener is absent or ambiguous.")
     owner = socket_owner(listeners[0], state="LISTEN", local=f"{LOOPBACK}:{port}")
@@ -267,7 +271,7 @@ def process_identity(pid: int, uid: int, vmx: Path) -> bytes:
     try:
         executable = os.readlink(process / "exe")
     except PermissionError:
-        executable, = privileged_lines("/usr/bin/readlink", str(process / "exe"))
+        executable, = privileged_lines("executable", str(pid))
     if executable != VMWARE_EXECUTABLE:
         raise ConsoleError("The VNC process is not the installed VMware provider.")
     with (process / "cmdline").open("rb") as stream:
@@ -286,10 +290,9 @@ def check_connection(connection: socket.socket, port: int, pid: int, elevated: b
     client_address, client_port = connection.getsockname()
     if client_address != LOOPBACK:
         raise ConsoleError("The console socket is not loopback.")
-    args = ["-H", "-O", "-tnp", f"( sport = :{port} and dport = :{client_port} )"]
     deadline = time.monotonic() + 2
     while True:
-        rows = socket_lines(args, elevated)
+        rows = socket_lines(port, elevated, peer=client_port)
         if len(rows) == 1:
             owner = socket_owner(rows[0], state="ESTAB", local=f"{LOOPBACK}:{port}", peer=f"{LOOPBACK}:{client_port}")
             if owner == pid:
