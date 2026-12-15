@@ -368,6 +368,8 @@ def build(state: Path, run_id: int) -> Path:
             "builder_static_ip": "",
             "builder_static_netmask": "",
             "builder_static_gateway": "",
+            # DHCP supplies DNS. Older signed templates also split space-separated DNS in sh -c.
+            "builder_static_dns": [],
             "dry_run_system_adapters": False,
         })
         del passwords

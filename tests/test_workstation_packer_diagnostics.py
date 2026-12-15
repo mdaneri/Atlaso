@@ -28,6 +28,7 @@ def test_packer_diagnostics_only_print_fixed_messages(capsys):
         b"1710000003,,ui,message,Applying Photon OS updates\n"
         b"1710000004,,ui,error,Script exited with non-zero exit status: fixture-secret\n"
         b"1710000005,build,artifact,0,id,private-artifact-fixture\n"
+        b"1710000006,,ui,error,Timeout waiting for virtual machine to shut down\n"
     )
     assert capsys.readouterr().out.splitlines() == [
         "Packer: Connected to guest SSH.",
@@ -35,6 +36,7 @@ def test_packer_diagnostics_only_print_fixed_messages(capsys):
         "Packer: Transferring the signed release bundle.",
         "Packer: Applying Photon OS updates.",
         "Packer: A guest provisioning script returned an error.",
+        "Packer: Guest shutdown timed out.",
     ]
 
 

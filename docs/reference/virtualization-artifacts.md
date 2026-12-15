@@ -331,7 +331,8 @@ The private Workstation workflow runs on GitHub Actions and exports a complete V
 Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner. Register the runner with the
 `atlaso-vmware-workstation` label in the private build repository. Provide a builder-owned mode-0700
 `/srv/atlaso-build` with at least 140 GiB free and verify the Workstation NAT and host-only networks. Leave the
-production appliance networks for the OVF import.
+production appliance networks for the OVF import. The build guest uses DHCP for DNS and passes an empty static DNS
+list to the Packer template, including templates from earlier signed releases.
 
 1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
    `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.
