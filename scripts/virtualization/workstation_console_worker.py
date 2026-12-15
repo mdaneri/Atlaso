@@ -41,7 +41,12 @@ class InspectorUnavailable(ConsoleError):
 
 
 def read_exact(stream: BinaryIO, length: int) -> bytes:
-    """Read one complete, caller-bounded binary field."""
+    """Read one complete, caller-bounded binary field.
+
+    Args:
+        stream: Binary stream positioned at the requested field.
+        length: Number of bytes the caller has already bounded.
+    """
     data = stream.read(length)
     if len(data) != length:
         raise EOFError
@@ -49,14 +54,25 @@ def read_exact(stream: BinaryIO, length: int) -> bytes:
 
 
 def pixel_count(width: int, height: int) -> int:
-    """Return the pixel count of a supported framebuffer."""
+    """Return the pixel count of a supported framebuffer.
+
+    Args:
+        width: Framebuffer width in pixels.
+        height: Framebuffer height in pixels.
+    """
     if not (1 <= width <= MAX_WIDTH and 1 <= height <= MAX_HEIGHT):
         raise ConsoleError("Unsupported framebuffer dimensions.")
     return width * height
 
 
 def owned_directory(path: Path, uid: int, *, private: bool = False) -> os.stat_result:
-    """Check the directory itself without following a symlink leaf."""
+    """Check the directory itself without following a symlink leaf.
+
+    Args:
+        path: Expected directory path.
+        uid: Linux user ID that must own the directory.
+        private: Whether to require mode 0700.
+    """
     info = path.lstat()
     if (
         not stat.S_ISDIR(info.st_mode)
@@ -68,12 +84,22 @@ def owned_directory(path: Path, uid: int, *, private: bool = False) -> os.stat_r
 
 
 def identity(info: os.stat_result) -> tuple[int, int]:
-    """Return the kernel identity of an ordinary path."""
+    """Return the kernel identity of an ordinary path.
+
+    Args:
+        info: Stat result for the selected path.
+    """
     return info.st_dev, info.st_ino
 
 
 def read_owned(path: Path, uid: int, limit: int) -> tuple[bytes, tuple[int, int]]:
-    """Read a bounded, unchanged, runner-owned regular file through one handle."""
+    """Read a bounded, unchanged, runner-owned regular file through one handle.
+
+    Args:
+        path: Expected regular file path.
+        uid: Linux user ID that must own the file.
+        limit: Maximum file size in bytes.
+    """
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with open(os.open(path, flags), "rb") as stream:
         before = os.fstat(stream.fileno())
@@ -95,7 +121,11 @@ def read_owned(path: Path, uid: int, limit: int) -> tuple[bytes, tuple[int, int]
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict:
-    """Refuse duplicate keys in an original workflow record."""
+    """Refuse duplicate keys in an original workflow record.
+
+    Args:
+        pairs: Decoded JSON object entries in source order.
+    """
     result = dict(pairs)
     if len(result) != len(pairs):
         raise ConsoleError("Ambiguous build record.")
@@ -103,7 +133,12 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 
 def read_record(path: Path, uid: int) -> dict:
-    """Read an ordinary JSON object from the original runner state."""
+    """Read an ordinary JSON object from the original runner state.
+
+    Args:
+        path: Expected runner record path.
+        uid: Linux user ID that must own the record.
+    """
     record = json.loads(read_owned(path, uid, 65536)[0], object_pairs_hook=unique_object)
     if not isinstance(record, dict):
         raise ConsoleError("Invalid build record.")
@@ -111,7 +146,14 @@ def read_record(path: Path, uid: int) -> dict:
 
 
 def admit_build(base: Path, run: str, attempt: str, uid: int) -> Path:
-    """Resolve the exact VMX from the run-attempt and VM creation records."""
+    """Resolve the exact VMX from the run-attempt and VM creation records.
+
+    Args:
+        base: Canonical directory containing the workflow build records.
+        run: Actions run ID.
+        attempt: Actions run attempt number.
+        uid: Linux user ID of the builder.
+    """
     if not all(RUN_NUMBER.fullmatch(value) for value in (run, attempt)):
         raise ConsoleError("Invalid Actions identity.")
     if base.resolve(strict=True) != base:
@@ -165,7 +207,11 @@ def admit_build(base: Path, run: str, attempt: str, uid: int) -> Path:
 
 
 def native_lines(command: list[str]) -> list[str]:
-    """Read a bounded-time native observation without emitting provider output."""
+    """Read a bounded-time native observation without emitting provider output.
+
+    Args:
+        command: Native executable and argument list.
+    """
     data = subprocess.check_output(command, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
     if len(data) > 1024 * 1024:
         raise ConsoleError("Native inventory exceeded its limit.")
@@ -173,7 +219,11 @@ def native_lines(command: list[str]) -> list[str]:
 
 
 def check_running(vmx: Path) -> None:
-    """Require one exact match in the native running Workstation inventory."""
+    """Require one exact match in the native running Workstation inventory.
+
+    Args:
+        vmx: Exact VMX path admitted from the build records.
+    """
     header, *running = native_lines(["vmrun", "-T", "ws", "list"])
     if (
         header != f"Total running VMs: {len(running)}"
@@ -184,7 +234,12 @@ def check_running(vmx: Path) -> None:
 
 
 def vnc_configuration(vmx: Path, uid: int) -> tuple[int, bytes, tuple[int, int]]:
-    """Read the loopback endpoint and disposable password in worker memory."""
+    """Read the loopback endpoint and disposable password in worker memory.
+
+    Args:
+        vmx: Exact VMX path admitted from the build records.
+        uid: Linux user ID that must own the VMX file.
+    """
     data, vmx_identity = read_owned(vmx, uid, 512 * 1024)
     fields: dict[bytes, bytes] = {}
     for line in data.splitlines():
@@ -213,7 +268,11 @@ def vnc_configuration(vmx: Path, uid: int) -> tuple[int, bytes, tuple[int, int]]
 
 
 def privileged_lines(*args: str) -> list[str]:
-    """Use only the runner's explicitly configured noninteractive inspection access."""
+    """Use only the runner's explicitly configured noninteractive inspection access.
+
+    Args:
+        *args: Inspector operation and its validated selectors.
+    """
     try:
         return native_lines(["/usr/bin/sudo", "-n", "--", INSPECTOR, *args])
     except (OSError, subprocess.SubprocessError):
@@ -221,7 +280,14 @@ def privileged_lines(*args: str) -> list[str]:
 
 
 def socket_owner(line: str, *, state: str, local: str, peer: str | None = None) -> int | None:
-    """Identify a VMware process or recognize a socket with hidden ownership."""
+    """Identify a VMware process or recognize a socket with hidden ownership.
+
+    Args:
+        line: One socket inventory line.
+        state: Expected kernel socket state.
+        local: Expected local address and port.
+        peer: Expected peer address and port when inspecting an accepted connection.
+    """
     fields = line.split(maxsplit=5)
     if len(fields) < 5 or fields[0] != state or fields[3] != local or (peer is not None and fields[4] != peer):
         raise ConsoleError("Unexpected VNC socket binding.")
@@ -234,7 +300,13 @@ def socket_owner(line: str, *, state: str, local: str, peer: str | None = None) 
 
 
 def socket_lines(port: int, elevated: bool, *, peer: int | None = None) -> list[str]:
-    """Observe only the selected TCP port or connection tuple."""
+    """Observe only the selected TCP port or connection tuple.
+
+    Args:
+        port: Local VMware console port.
+        elevated: Whether to request metadata through the configured inspector.
+        peer: Loopback client port when inspecting an accepted connection.
+    """
     if peer is None:
         if elevated:
             return privileged_lines("listener", str(port))
@@ -244,7 +316,12 @@ def socket_lines(port: int, elevated: bool, *, peer: int | None = None) -> list[
     return native_lines(["ss", "-H", "-O", "-tnp", f"( sport = :{port} and dport = :{peer} )"])
 
 def listener_pid(port: int, elevated: bool = False) -> tuple[int, bool]:
-    """Require one kernel listener on IPv4 loopback with one VMware owner."""
+    """Require one kernel listener on IPv4 loopback with one VMware owner.
+
+    Args:
+        port: Expected VMware console port.
+        elevated: Whether to start with the configured inspector.
+    """
     listeners = socket_lines(port, elevated)
     if len(listeners) != 1:
         raise ConsoleError("The VNC listener is absent or ambiguous.")
@@ -257,13 +334,23 @@ def listener_pid(port: int, elevated: bool = False) -> tuple[int, bool]:
 
 
 def process_start(pid: int) -> bytes:
-    """Read the kernel start time, accounting for spaces in the process name."""
+    """Read the kernel start time, accounting for spaces in the process name.
+
+    Args:
+        pid: VMware process ID reported by the socket inventory.
+    """
     fields = (Path("/proc") / str(pid) / "stat").read_bytes().rsplit(b") ", 1)[1].split()
     return fields[19]  # Overall field 22, counting the parenthesized comm as field 2.
 
 
 def process_identity(pid: int, uid: int, vmx: Path) -> bytes:
-    """Bind the admitted Workstation executable and start time to the exact VMX."""
+    """Bind the admitted Workstation executable and start time to the exact VMX.
+
+    Args:
+        pid: VMware process ID reported by the socket inventory.
+        uid: Linux user ID that must own the process.
+        vmx: Exact VMX path that the process must be running.
+    """
     process = Path("/proc") / str(pid)
     start = process_start(pid)
     if process.stat().st_uid != uid:
@@ -286,7 +373,14 @@ def process_identity(pid: int, uid: int, vmx: Path) -> bytes:
 
 
 def check_connection(connection: socket.socket, port: int, pid: int, elevated: bool) -> None:
-    """Prove the actual accepted peer belongs to the admitted VMware listener."""
+    """Prove the actual accepted peer belongs to the admitted VMware listener.
+
+    Args:
+        connection: TCP connection to the candidate loopback listener.
+        port: Expected VMware console port.
+        pid: Expected VMware process ID.
+        elevated: Whether to request metadata through the configured inspector.
+    """
     client_address, client_port = connection.getsockname()
     if client_address != LOOPBACK:
         raise ConsoleError("The console socket is not loopback.")
@@ -308,12 +402,23 @@ class Framebuffer:
     """Process the two encodings requested from the VMware console."""
 
     def __init__(self, width: int, height: int) -> None:
+        """Initialize storage for the admitted framebuffer dimensions.
+
+        Args:
+            width: Initial framebuffer width in pixels.
+            height: Initial framebuffer height in pixels.
+        """
         self.width = width
         self.height = height
         self.rgb = bytearray(pixel_count(width, height) * 3)
 
     def update(self, message: int, recv: Callable[[int], bytes]) -> bool:
-        """Read a bounded update and retain only its RGB pixels."""
+        """Read a bounded update and retain only its RGB pixels.
+
+        Args:
+            message: RFB server message type.
+            recv: Callback that reads an exact number of bytes from the admitted socket.
+        """
         if message == 2:  # Bell.
             return False
         if message == 3:  # ServerCutText. Discard it without forwarding.
@@ -349,7 +454,11 @@ class Framebuffer:
         return count > 0
 
     def write(self, output: BinaryIO) -> None:
-        """Send one bounded frame over SSH without saving an image."""
+        """Send one bounded frame over SSH without saving an image.
+
+        Args:
+            output: Binary pipe carrying frames back to the local viewer.
+        """
         data = zlib.compress(self.rgb, 3)
         output.write(FRAME_HEADER.pack(FRAME_MAGIC, self.width, self.height, len(data)))
         output.write(data)
@@ -357,7 +466,13 @@ class Framebuffer:
 
 
 def authenticate(connection: socket.socket, recv: Callable[[int], bytes], password: bytes) -> None:
-    """Perform only standard VNC challenge-response on the verified socket."""
+    """Perform only standard VNC challenge-response on the verified socket.
+
+    Args:
+        connection: Verified TCP connection to the VMware console.
+        recv: Callback that reads an exact number of bytes from the admitted socket.
+        password: Disposable VNC credential from the admitted VMX.
+    """
     from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
     from cryptography.hazmat.primitives.ciphers import Cipher, modes
 
@@ -384,7 +499,14 @@ def authenticate(connection: socket.socket, recv: Callable[[int], bytes], passwo
 
 
 def stream_console(vmx: Path, uid: int, deadline: float, output: BinaryIO) -> None:
-    """Observe the exact build VM using one shared, read-only RFB session."""
+    """Observe the exact build VM using one shared, read-only RFB session.
+
+    Args:
+        vmx: Exact VMX path admitted from the build records.
+        uid: Linux user ID of the builder.
+        deadline: Monotonic deadline for the remote viewing session.
+        output: Binary pipe carrying frames back to the local viewer.
+    """
     check_running(vmx)
     port, password, file_id = vnc_configuration(vmx, uid)
     pid, elevated = listener_pid(port)
@@ -399,6 +521,11 @@ def stream_console(vmx: Path, uid: int, deadline: float, output: BinaryIO) -> No
             raise ConsoleError("The build console changed during admission.")
 
         def recv(length: int) -> bytes:
+            """Read the next RFB field within the viewing deadline.
+
+            Args:
+                length: Exact byte count for the next RFB field.
+            """
             if time.monotonic() >= deadline:
                 raise TimeoutError
             return read_exact(stream, length)

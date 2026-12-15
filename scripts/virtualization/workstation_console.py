@@ -52,14 +52,22 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 def positive_id(value: str) -> str:
-    """Accept only canonical Actions selectors."""
+    """Accept only canonical Actions selectors.
+
+    Args:
+        value: Run ID or attempt number supplied on the command line.
+    """
     if not wire.RUN_NUMBER.fullmatch(value):
         raise argparse.ArgumentTypeError("expected a positive decimal Actions identifier")
     return value
 
 
 def ssh_host(value: str) -> str:
-    """Accept a direct host, address, or OpenSSH alias without shell syntax."""
+    """Accept a direct host, address, or OpenSSH alias without shell syntax.
+
+    Args:
+        value: Direct host name, address, or OpenSSH alias supplied by the operator.
+    """
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,252}", value):
         return value
     if "%" not in value:
@@ -71,14 +79,22 @@ def ssh_host(value: str) -> str:
 
 
 def viewing_minutes(value: str) -> int:
-    """Bound the session on both sides of the connection."""
+    """Bound the session on both sides of the connection.
+
+    Args:
+        value: Requested viewing duration as a decimal string.
+    """
     if not wire.RUN_NUMBER.fullmatch(value) or int(value) > wire.MAX_MINUTES:
         raise argparse.ArgumentTypeError(f"expected 1 through {wire.MAX_MINUTES} minutes")
     return int(value)
 
 
 def ssh_command(host: str) -> list[str]:
-    """Use the Windows OpenSSH client or the system client on other desktops."""
+    """Use the Windows OpenSSH client or the system client on other desktops.
+
+    Args:
+        host: Validated destination for the Linux build runner.
+    """
     if os.name == "nt":
         executable = Path(os.environ["SystemRoot"]) / "System32/OpenSSH/ssh.exe"
     else:
@@ -93,7 +109,11 @@ def ssh_command(host: str) -> list[str]:
 
 
 def require_agent_only(command: list[str]) -> None:
-    """Reject identity or certificate files appended by trusted SSH configuration."""
+    """Reject identity or certificate files appended by trusted SSH configuration.
+
+    Args:
+        command: SSH argument list before a remote command is appended.
+    """
     result = subprocess.run(
         [command[0], "-G", *command[1:]], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW, timeout=8, check=True,
@@ -106,7 +126,14 @@ def require_agent_only(command: list[str]) -> None:
 
 
 def launch(command: list[str], run: str, attempt: str, minutes: int) -> subprocess.Popen[bytes]:
-    """Start a single SSH command, passing source and receiving frames on private pipes."""
+    """Start a single SSH command, passing source and receiving frames on private pipes.
+
+    Args:
+        command: SSH argument list for the trusted destination.
+        run: Actions run ID.
+        attempt: Actions run attempt number.
+        minutes: Maximum worker lifetime in minutes.
+    """
     run, attempt = positive_id(run), positive_id(attempt)
     minutes = viewing_minutes(str(minutes))
     remote = f"exec timeout --kill-after=2s {minutes * 60 + 2}s python3 -I -B -u - {run} {attempt} {minutes}"
@@ -117,7 +144,11 @@ def launch(command: list[str], run: str, attempt: str, minutes: int) -> subproce
 
 
 def read_frame(stream: BinaryIO) -> bytes | None:
-    """Convert one validated wire frame to the binary PPM format accepted by Tk."""
+    """Convert one validated wire frame to the binary PPM format accepted by Tk.
+
+    Args:
+        stream: Binary pipe carrying the worker's framed output.
+    """
     header = stream.read(wire.FRAME_HEADER.size)
     if not header:
         return None
@@ -137,7 +168,14 @@ def read_frame(stream: BinaryIO) -> bytes | None:
 def receive(
     process: subprocess.Popen[bytes], source: bytes, frames: queue.Queue[bytes], finished: threading.Event,
 ) -> None:
-    """Deliver only the latest complete frame to Tk; discard all transport diagnostics."""
+    """Deliver only the latest complete frame to Tk and discard all transport diagnostics.
+
+    Args:
+        process: SSH subprocess with private input and output pipes.
+        source: Standalone Python source for the remote worker.
+        frames: Single-slot queue that transfers the latest decoded frame to Tk.
+        finished: Event set when the reader has exited.
+    """
     try:
         if process.stdin is None or process.stdout is None:
             return
@@ -157,7 +195,11 @@ def receive(
 
 
 def stop(process: subprocess.Popen[bytes]) -> None:
-    """Close the exact SSH transport on window expiry or operator exit."""
+    """Close the exact SSH transport on window expiry or operator exit.
+
+    Args:
+        process: SSH subprocess owned by this viewer.
+    """
     if process.poll() is None:
         process.terminate()
         try:
@@ -168,7 +210,14 @@ def stop(process: subprocess.Popen[bytes]) -> None:
 
 
 def view(args: argparse.Namespace, command: list[str], source: bytes, deadline: float) -> int:
-    """Show the framebuffer in the approved native window without input bindings."""
+    """Show the framebuffer in the approved native window without input bindings.
+
+    Args:
+        args: Parsed run selectors and viewing duration.
+        command: SSH argument list for the trusted destination.
+        source: Standalone Python source for the remote worker.
+        deadline: Local monotonic deadline for the viewing window.
+    """
     try:
         import tkinter as tk
     except ImportError:
@@ -227,7 +276,11 @@ def view(args: argparse.Namespace, command: list[str], source: bytes, deadline: 
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Parse public selectors and launch the time-limited console."""
+    """Parse public selectors and launch the time-limited console.
+
+    Args:
+        argv: Optional command-line arguments for the viewer.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-id", required=True, type=positive_id)
     parser.add_argument("--attempt", required=True, type=positive_id)

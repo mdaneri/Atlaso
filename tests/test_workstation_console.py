@@ -24,7 +24,12 @@ VMWARE = 'users:(("vmware-vmx",pid=231,fd=45))'
 
 @pytest.fixture
 def attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    """Model runner ownership metadata while exercising actual record parsing."""
+    """Model runner ownership metadata while exercising actual record parsing.
+
+    Args:
+        tmp_path: Temporary directory for the simulated workflow records.
+        monkeypatch: Fixture that supplies synthetic filesystem ownership.
+    """
     base = tmp_path / "build"
     if os.name == "nt":
         base = Path("\\\\?\\" + str(base))
@@ -44,11 +49,25 @@ def attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (state / "build-intent.json").write_text(json.dumps({"run_id": int(RUN), "vmx": str(vmx), "commit": "a" * 40}))
 
     def directory(path: Path, uid: int, *, private: bool = False):
+        """Supply directory ownership for the fixture.
+
+        Args:
+            path: Directory being checked in the simulated build tree.
+            uid: Expected synthetic builder user ID.
+            private: Whether the directory should use private permissions.
+        """
         assert uid == UID and path.is_dir() and not path.is_symlink()
         assert private == (path in (base, root, state))
         return SimpleNamespace(st_dev=1, st_ino=234 if path == root else 987)
 
     def read_file(path: Path, uid: int, limit: int):
+        """Read a fixture file with synthetic ownership.
+
+        Args:
+            path: File being read in the simulated build tree.
+            uid: Expected synthetic builder user ID.
+            limit: Maximum admitted file size in bytes.
+        """
         assert uid == UID and path.is_relative_to(base) and not path.is_symlink()
         data = path.read_bytes()
         assert len(data) <= limit
@@ -60,6 +79,11 @@ def attempt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 def test_bind_original_attempt_and_exact_vmx(attempt):
+    """Require the selected attempt to match the VMX in the workflow records.
+
+    Args:
+        attempt: Simulated build attempt and its exact VMX path.
+    """
     base, vmx = attempt
     assert worker.admit_build(base, RUN, ATTEMPT, UID) == vmx
     with pytest.raises(FileNotFoundError):
@@ -68,6 +92,12 @@ def test_bind_original_attempt_and_exact_vmx(attempt):
 
 @pytest.mark.parametrize("record", ["intent", "created", "commit", "vm", "duplicate"])
 def test_refuse_changed_records(attempt, record):
+    """Reject workflow records that diverge from the admitted build.
+
+    Args:
+        attempt: Simulated build attempt and its exact VMX path.
+        record: Workflow record or field to alter before admission.
+    """
     base, vmx = attempt
     state = vmx.parent.parent
     root = state.parent
@@ -90,6 +120,11 @@ def test_refuse_changed_records(attempt, record):
 
 @pytest.mark.skipif(os.name == "nt", reason="Linux worker uses the kernel's no-follow open flag.")
 def test_worker_file_reads_refuse_aliases(tmp_path):
+    """Reject symlinks and multiply linked files during admission.
+
+    Args:
+        tmp_path: Temporary directory for the regular file and its aliases.
+    """
     original = tmp_path / "original"
     original.write_bytes(b"source")
     assert worker.read_owned(original, os.getuid(), 1024)[0] == b"source"
@@ -103,6 +138,11 @@ def test_worker_file_reads_refuse_aliases(tmp_path):
 
 
 def test_ssh_uses_agent_and_strict_trust(monkeypatch):
+    """Require strict host trust and agent-only SSH authentication.
+
+    Args:
+        monkeypatch: Fixture that replaces SSH configuration discovery with a mock.
+    """
     command = viewer.ssh_command("workstation-builder")
     assert command[1:4] == ["-T", "-l", "builder"]
     assert command[-2:] == ["--", "workstation-builder"]
@@ -121,11 +161,21 @@ def test_ssh_uses_agent_and_strict_trust(monkeypatch):
 
 @pytest.mark.parametrize("host", ["-F", "builder@host", "ssh://host", "one two", "host; echo", "fe80::1%eth0"])
 def test_refuse_unexpected_ssh_selectors(host):
+    """Reject destination syntax outside the supported host selectors.
+
+    Args:
+        host: Invalid SSH destination candidate.
+    """
     with pytest.raises(argparse.ArgumentTypeError):
         viewer.ssh_host(host)
 
 
 def test_worker_command_has_only_bounded_public_arguments(monkeypatch):
+    """Pass only validated run selectors to the worker command.
+
+    Args:
+        monkeypatch: Fixture that records the launched SSH subprocess arguments.
+    """
     popen = Mock()
     monkeypatch.setattr(viewer.subprocess, "Popen", popen)
     command = ["ssh", "--", "builder-host"]
@@ -143,6 +193,11 @@ def test_worker_command_has_only_bounded_public_arguments(monkeypatch):
 
 
 def test_vnc_credential_is_rejected_if_endpoint_is_ambiguous(monkeypatch):
+    """Reject missing, ambiguous, and nonloopback console settings.
+
+    Args:
+        monkeypatch: Fixture that supplies synthetic VMX contents.
+    """
     content = (
         b'RemoteDisplay.vnc.enabled = "TRUE"\nremotedisplay.vnc.ip = "127.0.0.1"\n'
         b'remotedisplay.vnc.port = "5901"\nremotedisplay.vnc.password = "synthKEY"\n'
@@ -162,6 +217,11 @@ def test_vnc_credential_is_rejected_if_endpoint_is_ambiguous(monkeypatch):
 
 
 def test_listener_requires_exact_binding_before_privileged_inspection(monkeypatch):
+    """Require the exact loopback binding before asking the inspector for ownership.
+
+    Args:
+        monkeypatch: Fixture that replaces the native socket inventory with synthetic observations.
+    """
     inspect = Mock(side_effect=[
         ["LISTEN 0 4 127.0.0.1:5901 0.0.0.0:*"],
         [f"LISTEN 0 4 127.0.0.1:5901 0.0.0.0:* {VMWARE}"],
@@ -177,7 +237,19 @@ def test_listener_requires_exact_binding_before_privileged_inspection(monkeypatc
 
 
 def test_refuse_wrong_accepted_socket_owner(monkeypatch):
+    """Reject an accepted connection owned by a different process.
+
+    Args:
+        monkeypatch: Fixture that replaces the accepted socket inventory.
+    """
     def inspect(port, elevated, *, peer):
+        """Return an accepted socket owned by the wrong process.
+
+        Args:
+            port: Expected VMware console port.
+            elevated: Whether privileged inspection was requested.
+            peer: Expected loopback client port.
+        """
         assert (port, peer) == (5901, 49152)
         assert elevated
         return [f"ESTAB 0 0 127.0.0.1:5901 127.0.0.1:49152 {VMWARE.replace('231', '232')}"]
@@ -196,6 +268,11 @@ def test_refuse_wrong_accepted_socket_owner(monkeypatch):
     worker.FRAME_HEADER.pack(worker.FRAME_MAGIC, 1, 1, 1),
 ])
 def test_reject_bad_wire_frame_without_echoing_data(bad_frame):
+    """Reject malformed frames without including their payload in the error.
+
+    Args:
+        bad_frame: Malformed or truncated worker output.
+    """
     with pytest.raises((worker.ConsoleError, EOFError)) as error:
         viewer.read_frame(io.BytesIO(bad_frame))
     assert "private banner" not in str(error.value)
@@ -210,6 +287,12 @@ def test_wire_limits_decompressed_pixels_and_rejects_trailing_streams():
 
 @pytest.fixture
 def transport(monkeypatch, tmp_path):
+    """Provide a simulated VMware console and record its socket operations.
+
+    Args:
+        monkeypatch: Fixture that replaces transport and VMware metadata lookups.
+        tmp_path: Temporary directory for the simulated build VMX.
+    """
     vmx = tmp_path / "build.vmx"
     vmx.touch()
     connection = MagicMock()
@@ -225,6 +308,12 @@ def transport(monkeypatch, tmp_path):
 
 
 def test_unproven_socket_never_receives_a_credential(monkeypatch, transport):
+    """Withhold the VNC handshake when socket ownership cannot be proved.
+
+    Args:
+        monkeypatch: Fixture that makes accepted socket verification fail.
+        transport: Simulated VMware socket and its admitted VMX.
+    """
     vmx, connection, _ = transport
     connection.makefile.return_value = io.BytesIO()
     monkeypatch.setattr(worker, "check_connection", Mock(side_effect=worker.ConsoleError))
@@ -234,6 +323,12 @@ def test_unproven_socket_never_receives_a_credential(monkeypatch, transport):
 
 
 def test_shared_rfb_session_writes_only_negotiation_and_frame_requests(monkeypatch, transport):
+    """Verify that the shared session sends only negotiation and display requests.
+
+    Args:
+        monkeypatch: Fixture that supplies verification and clock observations.
+        transport: Simulated VMware socket and its admitted VMX.
+    """
     vmx, connection, connect = transport
     version = b"RFB 003.008\n"
     connection.makefile.return_value = io.BytesIO(
@@ -270,6 +365,12 @@ def test_shared_rfb_session_writes_only_negotiation_and_frame_requests(monkeypat
     ["ss", "-K"],
 ])
 def test_root_inspector_rejects_unbounded_commands(monkeypatch, arguments):
+    """Reject malformed inspector operations and selectors.
+
+    Args:
+        monkeypatch: Fixture that records whether a native command or process lookup occurred.
+        arguments: Inspector arguments to reject before any native lookup.
+    """
     native = Mock()
     process = Mock()
     monkeypatch.setattr(inspector.subprocess, "check_output", native)
@@ -281,6 +382,11 @@ def test_root_inspector_rejects_unbounded_commands(monkeypatch, arguments):
 
 
 def test_root_inspector_only_emits_an_owned_workstation_socket(monkeypatch):
+    """Return socket metadata only for the verified VMware process.
+
+    Args:
+        monkeypatch: Fixture that supplies the native socket and process ownership observations.
+    """
     row = f"ESTAB 0 0 127.0.0.1:5901 127.0.0.1:49152 {VMWARE}"
     native = Mock(return_value=row + "\n")
     process = Mock(return_value=True)
