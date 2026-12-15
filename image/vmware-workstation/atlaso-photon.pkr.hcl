@@ -397,7 +397,7 @@ build {
       "test ! -e /var/tmp/atlaso-installation-rpms",
       "PYTHONPATH=/tmp/atlaso-src python3 -c 'from pathlib import Path; from scripts.installation.build import capture_packages; capture_packages(Path(\"/tmp/atlaso-src\"), Path(\"/var/tmp/atlaso-installation-rpms\"))'"
     ]
-    execute_command = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E sh -c '{{ .Vars }} {{ .Path }}'"
+    execute_command = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E env {{ .Vars }} {{ .Path }}"
     only            = var.capture_installation_rpms ? ["vmware-iso.photon"] : ["vmware-iso.disabled"]
   }
 
@@ -427,7 +427,7 @@ build {
       "ATLASO_PIP_GLOBAL_INDEX=${var.pip_global_index}",
       "ATLASO_PIP_GLOBAL_INDEX_URL=${var.pip_global_index_url}"
     ]
-    execute_command = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E sh -c '{{ .Vars }} {{ .Path }}'"
+    execute_command = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E env {{ .Vars }} {{ .Path }}"
     script          = "${var.source_root}/image/common/scripts/provision-atlaso.sh"
   }
 
@@ -442,7 +442,7 @@ build {
       "tar -C /usr/local/share/powershell -cf /var/tmp/atlaso-installation-powercli.tar Modules",
       "chmod 0644 /var/tmp/atlaso-installation-powercli.tar"
     ]
-    execute_command = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E sh -c '{{ .Vars }} {{ .Path }}'"
+    execute_command = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E env {{ .Vars }} {{ .Path }}"
     only            = var.capture_installation_rpms ? ["vmware-iso.photon"] : ["vmware-iso.disabled"]
   }
 

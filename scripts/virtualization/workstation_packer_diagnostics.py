@@ -39,7 +39,7 @@ _ERRORS = (
     (b"i/o timeout", "A build input or network operation timed out."),
     (b"error uploading", "Packer failed to transfer a provisioning file."),
     (b"script exited with non-zero exit status", "A guest provisioning script returned an error."),
-    (b"timeout waiting for machine to shut down", "Guest shutdown timed out."),
+    (b"timeout waiting for virtual machine to shut down", "Guest shutdown timed out."),
     (b"error compacting", "VMware disk compaction failed."),
 )
 _RULES = _MESSAGES + _ERRORS
