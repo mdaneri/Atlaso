@@ -285,6 +285,25 @@ def test_wire_limits_decompressed_pixels_and_rejects_trailing_streams():
             viewer.read_frame(io.BytesIO(header + data))
 
 
+@pytest.mark.parametrize(("viewport", "dimensions", "samples"), [
+    ((8, 7), b"8 4", range(32)),
+    ((4, 3), b"4 2", (9, 11, 13, 15, 25, 27, 29, 31)),
+    ((7, 2), b"4 2", (9, 11, 13, 15, 25, 27, 29, 31)),
+    ((1, 1), b"1 1", (20,)),
+])
+def test_fit_frame_in_viewport(viewport, dimensions, samples):
+    """Keep the full console in both viewport dimensions.
+
+    Args:
+        viewport: Available console width and height in pixels.
+        dimensions: Expected fitted PPM dimensions.
+        samples: Expected source pixel indexes after resizing.
+    """
+    frame = b"P6\n8 4\n255\n" + b"".join(bytes([index, 0, 0]) for index in range(32))
+    pixels = b"".join(bytes([index, 0, 0]) for index in samples)
+    assert viewer.fit_frame(frame, *viewport) == b"P6\n" + dimensions + b"\n255\n" + pixels
+
+
 @pytest.fixture
 def transport(monkeypatch, tmp_path):
     """Provide a simulated VMware console and record its socket operations.

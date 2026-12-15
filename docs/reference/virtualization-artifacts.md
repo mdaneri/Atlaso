@@ -395,7 +395,8 @@ for diagnosis through its Actions run.
 
 The view opens for 1 to 30 minutes, with a default of 10. Close the window to end the viewing session. The worker
 uses the disposable VNC password on the Linux runner and sends only compressed framebuffer pixels through SSH.
-The window displays the shared console without guest input, port forwarding, saved frames, or build log output.
+The window scales the complete framebuffer to fit while preserving its aspect ratio. It displays the shared
+console without guest input, port forwarding, saved frames, or build log output.
 
 ## Trial OVA build on Linux
 

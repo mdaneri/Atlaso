@@ -165,6 +165,37 @@ def read_frame(stream: BinaryIO) -> bytes | None:
     return f"P6\n{width} {height}\n255\n".encode("ascii") + rgb
 
 
+def fit_frame(frame: bytes, max_width: int, max_height: int) -> bytes:
+    """Fit a validated PPM frame in the Tk viewport while preserving its proportions.
+
+    Args:
+        frame: Complete binary PPM image returned by read_frame.
+        max_width: Available viewport width in pixels.
+        max_height: Available viewport height in pixels.
+    """
+    _, dimensions, _, pixels = frame.split(b"\n", 3)
+    width, height = map(int, dimensions.split())
+    if width <= max_width and height <= max_height:
+        return frame
+
+    if max_width * height <= max_height * width:
+        fitted_width = max_width
+        fitted_height = max(1, height * max_width // width)
+    else:
+        fitted_height = max_height
+        fitted_width = max(1, width * max_height // height)
+
+    x_offsets = [3 * ((2 * column + 1) * width // (2 * fitted_width)) for column in range(fitted_width)]
+    source_stride = width * 3
+    output = bytearray(f"P6\n{fitted_width} {fitted_height}\n255\n".encode("ascii"))
+    for row in range(fitted_height):
+        source_row = (2 * row + 1) * height // (2 * fitted_height)
+        start = source_row * source_stride
+        row_pixels = pixels[start:start + source_stride]
+        output.extend(b"".join(row_pixels[offset:offset + 3] for offset in x_offsets))
+    return bytes(output)
+
+
 def receive(
     process: subprocess.Popen[bytes], source: bytes, frames: queue.Queue[bytes], finished: threading.Event,
 ) -> None:
@@ -227,14 +258,19 @@ def view(args: argparse.Namespace, command: list[str], source: bytes, deadline: 
     except tk.TclError:
         raise wire.ConsoleError("Tk could not open a desktop window.") from None
     window.title(f"Atlaso build {args.run_id} / attempt {args.attempt} · View only")
-    screen = tk.Label(window, background="black", foreground="white", text="Connecting to the running build VM…")
-    screen.pack(fill="both", expand=True)
     status = tk.Label(window, text="Connecting over SSH · View only", anchor="w", padx=10, pady=6)
-    status.pack(fill="x")
+    status.pack(side="bottom", fill="x")
+    screen = tk.Label(
+        window, background="black", foreground="white", text="Connecting to the running build VM…",
+        borderwidth=0, highlightthickness=0, padx=0, pady=0,
+    )
+    screen.pack(fill="both", expand=True)
     window.geometry("1040x785")
 
     frames: queue.Queue[bytes] = queue.Queue(maxsize=1)
     finished = threading.Event()
+    latest_frame: bytes | None = None
+    rendered_size: tuple[int, int] | None = None
     image: tk.PhotoImage | None = None
     refused = False
     process = launch(command, args.run_id, args.attempt, args.minutes)
@@ -242,18 +278,23 @@ def view(args: argparse.Namespace, command: list[str], source: bytes, deadline: 
     reader.start()
 
     def display() -> None:
-        nonlocal image, refused
+        nonlocal latest_frame, rendered_size, image, refused
         if time.monotonic() >= deadline:
             window.destroy()
             return
         try:
-            frame = frames.get_nowait()
+            latest_frame = frames.get_nowait()
         except queue.Empty:
             pass
         else:
-            image = tk.PhotoImage(data=frame, format="PPM")
-            screen.configure(image=image, text="")
+            rendered_size = None
             status.configure(text="Connected · View only")
+
+        size = screen.winfo_width(), screen.winfo_height()
+        if latest_frame is not None and size != rendered_size:
+            image = tk.PhotoImage(data=fit_frame(latest_frame, *size), format="PPM")
+            screen.configure(image=image, text="")
+            rendered_size = size
         if finished.is_set():
             if image is None:
                 refused = True
