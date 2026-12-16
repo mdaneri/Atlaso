@@ -12,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -202,25 +203,67 @@ def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
     }
 
 
+def _photon_iso_cache() -> Path:
+    """Require a runner-owned directory for the shared public boot media."""
+    cache = BUILDER_ROOT / ".photon-iso-cache"
+    cache.mkdir(mode=0o700, exist_ok=True)
+    info = cache.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise WorkstationBuildError("The Photon ISO cache must be an ordinary, runner-owned mode-0700 directory.")
+    return cache
+
+
+def _photon_iso(state: Path) -> Path:
+    """Read the verified runner cache or atomically publish a verified download.
+
+    Args:
+        state: Invocation-owned directory on the builder filesystem for retained diagnostics.
+    """
+    cache = _photon_iso_cache()
+    cached = cache / f"photon-{PHOTON_ISO_HASH}.iso"
+    if cached.exists() or cached.is_symlink():
+        print("Verify the cached Photon ISO", flush=True)
+        if _hash(cached, "sha512") == PHOTON_ISO_HASH:
+            return cached
+        os.link(cached, state / "rejected-cached-photon.iso")
+        print("The cached Photon ISO failed verification; fetch a replacement", flush=True)
+
+    descriptor, name = tempfile.mkstemp(prefix=f".{cached.name}.", suffix=".part", dir=cache)
+    os.close(descriptor)
+    partial = Path(name)
+    try:
+        _run(
+            [
+                "curl", "--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
+                "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "1800",
+                "--output", str(partial), PHOTON_ISO_URL,
+            ],
+            "Fetch the pinned Photon ISO", 1810, cwd=state,
+        )
+        if _hash(partial, "sha512") != PHOTON_ISO_HASH:
+            raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
+        partial.chmod(0o400)
+        # Concurrent publishers can only replace the entry with the same verified bytes.
+        partial.replace(cached)
+    except WorkstationProcessError:
+        # A download process whose termination is uncertain still owns its partial file.
+        raise
+    except (OSError, WorkstationBuildError):
+        os.link(partial, state / "photon.iso")
+        partial.unlink()
+        raise
+    return cached
+
+
 def _prepare_iso(state: Path, private: Path, passwords: BuildPasswords) -> Path:
-    """Verify the pinned Photon boot ISO and use the existing kickstart remasterer.
+    """Use the verified Photon boot ISO to build run-private kickstart media.
 
     Args:
         state: Invocation-owned state directory.
         private: Directory for disposable installer media.
         passwords: Disposable credentials to embed in the installer.
     """
-    original = state / "photon.iso"
-    _run(
-        [
-            "curl", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
-            "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "420",
-            "--output", str(original), PHOTON_ISO_URL,
-        ],
-        "Fetch the pinned Photon ISO", 430, cwd=state,
-    )
-    if _hash(original, "sha512") != PHOTON_ISO_HASH:
-        raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
+    original = _photon_iso(state)
     kickstart = private / "photon-ks.json"
     _new_json(kickstart, _kickstart(passwords))
     prepared = private / "unattended.iso"

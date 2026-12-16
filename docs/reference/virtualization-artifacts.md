@@ -348,6 +348,12 @@ and artifact export and upload.
    manifest, and payload validation, and a native VMware import and boot with disconnected NICs. Download the
    **VMware-OVF** artifact from the run. Keep both payload disks, the descriptor, the manifest, and provenance together.
 
+The runner keeps the pinned upstream Photon ISO in `/srv/atlaso-build/.photon-iso-cache` and verifies its SHA-512
+on every use. A cache miss can spend up to 30 minutes fetching the ISO over HTTPS. The runner replaces a corrupt
+cache entry with a verified download and keeps a copy of the rejected file in the run directory. A failed download
+stops the run and keeps its partial file for diagnosis. The runner publishes only complete, verified downloads to the
+cache and generates unattended installation media separately in the run-private directory.
+
 If a run fails, retain its exact runner directory and original intent and ownership records under
 `/srv/atlaso-build` for diagnosis. Verify the state of the original VM before recovering or removing its files.
 A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Raw Packer output
