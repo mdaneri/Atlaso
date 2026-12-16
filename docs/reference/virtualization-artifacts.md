@@ -356,8 +356,9 @@ cache and generates unattended installation media separately in the run-private 
 
 If a run fails, retain its exact runner directory and original intent and ownership records under
 `/srv/atlaso-build` for diagnosis. Verify the state of the original VM before recovering or removing its files.
-A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Raw Packer output
-stays off the job log and is discarded.
+A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Enable
+**Capture PowerCLI diagnostics before guest cleanup** at dispatch to report recognized PowerShell operations,
+HTTP status codes, and package identities from the signed release lock. Raw Packer output is discarded.
 A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
 [protected release procedure](#protected-release-runners).
 

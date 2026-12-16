@@ -7,6 +7,11 @@ on:
         description: Published Atlaso software release tag (vX.Y.Z)
         required: true
         type: string
+      powercli_diagnostics:
+        description: Capture PowerCLI diagnostics before guest cleanup
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -109,7 +114,13 @@ jobs:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           ATLASO_ONEPASSWORD_ENVIRONMENT_ID: ${{ secrets.ATLASO_ONEPASSWORD_ENVIRONMENT_ID }}
           ROOT: ${{ steps.state.outputs.root }}
-        run: python -B -m scripts.virtualization.workstation_image --state "$ROOT/state" --run-id "$GITHUB_RUN_ID"
+          POWERCLI_DIAGNOSTICS: ${{ inputs.powercli_diagnostics }}
+        run: |
+          args=()
+          if [[ "$POWERCLI_DIAGNOSTICS" == true ]]; then
+            args+=(--powercli-diagnostics)
+          fi
+          python -B -m scripts.virtualization.workstation_image --state "$ROOT/state" --run-id "$GITHUB_RUN_ID" "${args[@]}"
       - name: Export and boot-smoke the VMware OVF
         id: ovf
         shell: bash

@@ -123,7 +123,7 @@ def _terminate_group(process: subprocess.Popen[bytes]) -> None:
 
 def _run(
     command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None,
-    monitor_packer: bool = False,
+    monitor_packer: bool = False, powercli_modules: frozenset[bytes] = frozenset(),
 ) -> None:
     """Bound a native command without copying its potentially sensitive output to Actions.
 
@@ -134,6 +134,7 @@ def _run(
         cwd: Invocation-owned working directory.
         env: Optional explicit child environment.
         monitor_packer: Read machine-readable Packer events to publish fixed diagnostics.
+        powercli_modules: Public package identities permitted in opt-in PowerCLI diagnostics.
     """
     print(stage, flush=True)
     with subprocess.Popen(
@@ -148,7 +149,7 @@ def _run(
         try:
             deadline = time.monotonic() + seconds
             if process.stdout is not None:
-                read_packer_progress(process, process.stdout, deadline)
+                read_packer_progress(process, process.stdout, deadline, powercli_modules=powercli_modules)
             code = process.wait(timeout=max(0, deadline - time.monotonic()))
         except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError):
             _terminate_group(process)
@@ -360,12 +361,13 @@ def _write_provenance(vmx: Path, software: dict, snapshot: dict, run_id: int) ->
         "vmx": {"name": vmx.name, "bytes": vmx.stat().st_size, "sha256": _hash(vmx, "sha256")},
         "payload_disks": json.loads(layout),
     })
-def build(state: Path, run_id: int) -> Path:
+def build(state: Path, run_id: int, *, powercli_diagnostics: bool = False) -> Path:
     """Build a fresh, powered-off Workstation template from an admitted signed release.
 
     Args:
         state: Invocation-owned build state with the admitted release.
         run_id: Originating GitHub run ID.
+        powercli_diagnostics: Report approved PowerCLI failure fields from guest output.
     """
     state = _private_directory(state)
     if run_id <= 0 or shutil.disk_usage(state).free < 140 * GIB:
@@ -378,7 +380,19 @@ def build(state: Path, run_id: int) -> Path:
     software = verify_directory(state / "software", TOOL_ROOT / TRUST_KEY, version, commit)
     if software != admitted:
         raise WorkstationBuildError("The staged software differs from the admitted signed release.")
-    snapshot = _inventory(state / "source")
+    source = state / "source"
+    snapshot = _inventory(source)
+    powercli_modules: frozenset[bytes] = frozenset()
+    if powercli_diagnostics:
+        try:
+            lock = json.loads((source / "image/common/powershell/powercli-lock.json").read_text(encoding="utf-8"))
+            powercli_modules = frozenset(
+                f"{name} {version}".encode("ascii") for name, version in lock["modules"].items()
+            )
+        except (AttributeError, KeyError, OSError, TypeError, ValueError):
+            raise WorkstationBuildError("PowerCLI diagnostics require the signed release module lock.") from None
+        if not powercli_modules:
+            raise WorkstationBuildError("The signed release PowerCLI module lock is empty.")
     passwords = load_build_passwords()
     name = f"Atlaso-Release-v{version.replace('.', '-')}-{commit[:12]}-Photon-Builder-VMware-run-{run_id}"
     target = state / name
@@ -437,7 +451,7 @@ def build(state: Path, run_id: int) -> Path:
         )
         _run(
             ["packer", "build", "-machine-readable", f"-var-file={variables}", template], "Packer build", 3 * 60 * 60,
-            cwd=private, env=settings, monitor_packer=True,
+            cwd=private, env=settings, monitor_packer=True, powercli_modules=powercli_modules,
         )
         _prove_stopped(vmx)
     except WorkstationProcessError:
@@ -461,10 +475,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--run-id", type=int, required=True)
+    parser.add_argument("--powercli-diagnostics", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     try:
-        build(args.state, args.run_id)
+        build(args.state, args.run_id, powercli_diagnostics=args.powercli_diagnostics)
     except (CredentialError, WorkstationBuildError) as error:
         parser.exit(1, f"{error}\n")
     print("The fresh Workstation template is powered off.")
