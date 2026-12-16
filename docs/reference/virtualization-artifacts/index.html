@@ -5159,7 +5159,8 @@ cache and generates unattended installation media separately in the run-private 
 <code>/srv/atlaso-build</code> for diagnosis. Verify the state of the original VM before recovering or removing its files.
 A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Enable
 <strong>Capture PowerCLI diagnostics before guest cleanup</strong> at dispatch to report recognized PowerShell operations,
-HTTP status codes, and package identities from the signed release lock. Raw Packer output is discarded.
+HTTP status codes, and package identities from the signed release lock. The option also reports the status of the
+following Photon update verification and signed Python package downloads. Raw Packer output is discarded.
 A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
 <a href="#protected-release-runners">protected release procedure</a>.</p>
 <h3 id="watch-the-live-build-console">Watch the live build console<a class="headerlink" href="#watch-the-live-build-console" title="Permanent link">&para;</a></h3>
