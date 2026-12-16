@@ -22,6 +22,14 @@ _MESSAGES = (
     (b"applying photon os updates", "Applying Photon OS updates."),
     (b"installing photon appliance packages", "Installing Photon appliance packages."),
     (b"installing vcf powercli", "Installing VCF PowerCLI."),
+    (b"verifying photon os updates after package install", "PowerCLI completed. Verifying Photon OS updates."),
+    (b"photon os update verification completed in", "Photon update verification completed."),
+    (b"staging signed photon python runtime packages", "Staging signed Photon Python runtime packages."),
+    (b"photon python runtime signed package closure completed in", "Signed Photon Python package download completed."),
+    (b"leaving only photon ntpsec", "Configuring the Photon time service."),
+    (b"installing stable virtual-disk identity policy", "Installing the virtual disk identity rules."),
+    (b"syncing atlaso application files", "Staging Atlaso application files."),
+    (b"staging bundled ipxe bootloaders", "Staging bundled iPXE bootloaders."),
     (b"installing atlaso python environment", "Installing the Atlaso Python environment."),
     (b"revalidating photon compatibility", "Validating the installed Photon runtime."),
     (b"scrubbing template credentials", "Scrubbing guest build credentials."),
@@ -33,6 +41,11 @@ _ERRORS = (
     (b"timeout waiting for ssh", "Guest SSH did not become ready before the timeout."),
     (b"could not resolve", "A dependency hostname failed to resolve."),
     (b"failed to synchronize cache", "A package repository metadata refresh failed."),
+    (b"disabling repo:", "TDNF disabled a package repository."),
+    (b"photon python runtime package closure is empty", "The signed Photon Python package closure is empty."),
+    (b"bundled ipxe bootloaders are missing", "The staged iPXE bootloaders are missing."),
+    (b"could not resolve the photon default boot kernel", "The installed default Photon kernel could not be resolved."),
+    (b"gpg check failed", "The Photon package signature check failed."),
     (b"no matching packages", "A required package was unavailable."),
     (b"no space left on device", "A build filesystem ran out of space."),
     (b"connection reset by peer", "An established connection was reset."),
@@ -45,6 +58,11 @@ _ERRORS = (
 )
 _RULES = _MESSAGES + _ERRORS
 _ANSI_SGR = re.compile(rb"\x1b\[[0-9;:]*m")
+_TDNF_FAILURE = re.compile(
+    rb"\b(Photon OS update verification|Photon Python runtime signed package closure) failed after "
+    rb"[0-9hms ]{1,24}\((exit status [0-9]{1,3}|reported an error despite exit status 0)\); last TDNF output:"
+)
+_TDNF_ERROR_CODE = re.compile(rb"(?:^|: )Error\(([0-9]{1,5})\)\s*:")
 _POWERCLI_PACKAGE = re.compile(
     rb"(Saving locked PowerCLI module|Loaded locked PowerCLI module|PowerCLI failure inventory:) "
     rb"((?:VCF|VMware)\.[A-Za-z0-9.]+ \d+(?:\.\d+){2,3})\s*$"
@@ -96,6 +114,7 @@ class PackerDiagnostics:
         self._powercli_modules = powercli_modules
         self._powercli_active = False
         self._powercli_error_seen = False
+        self._tdnf_failed = False
 
     def _emit(self, label: str) -> None:
         """Publish each approved label once.
@@ -178,6 +197,21 @@ class PackerDiagnostics:
                 self._emit(label)
         if self._powercli_modules:
             self._powercli_record(record)
+            self._tdnf_record(record)
+
+    def _tdnf_record(self, record: bytes) -> None:
+        """Report the signed provisioning script’s bounded package-manager diagnostics.
+
+        Args:
+            record: Packer UI message body from the provisioning stream.
+        """
+        record = _ANSI_SGR.sub(b"", record)
+        failure = _TDNF_FAILURE.search(record)
+        if failure:
+            self._tdnf_failed = True
+            self._emit(f"{failure[1].decode('ascii')} failed ({failure[2].decode('ascii')}).")
+        if self._tdnf_failed and (code := _TDNF_ERROR_CODE.search(record)):
+            self._emit(f"TDNF error code: {code[1].decode('ascii')}.")
 
 
 def read_packer_progress(
