@@ -85,6 +85,11 @@ class PackerDiagnostics:
     """Process bounded records and emit only predefined messages."""
 
     def __init__(self, powercli_modules: frozenset[bytes] = frozenset()) -> None:
+        """Initialize bounded output handling for one Packer build.
+
+        Args:
+            powercli_modules: Allowed public package identities, or empty for ordinary logging.
+        """
         self._record = b""
         self._discard = False
         self._reported: set[str] = set()
@@ -93,13 +98,21 @@ class PackerDiagnostics:
         self._powercli_error_seen = False
 
     def _emit(self, label: str) -> None:
-        """Publish each approved label once."""
+        """Publish each approved label once.
+
+        Args:
+            label: Approved diagnostic text to publish.
+        """
         if label not in self._reported:
             print(f"Packer: {label}", flush=True)
             self._reported.add(label)
 
     def _powercli_record(self, record: bytes) -> None:
-        """Extract only approved fields from the PowerCLI part of provisioning."""
+        """Extract only approved fields from the PowerCLI part of provisioning.
+
+        Args:
+            record: Packer UI message body to match against the diagnostic rules.
+        """
         record = _ANSI_SGR.sub(b"", record)
         text = record.lower()
         if b"installing vcf powercli" in text:
