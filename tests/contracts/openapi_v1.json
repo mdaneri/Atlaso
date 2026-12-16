@@ -349,6 +349,7 @@
           "archive": {
             "contentMediaType": "application/octet-stream",
             "description": "Request value supplying archive for this operation.",
+            "format": "binary",
             "title": "Archive",
             "type": "string"
           },
@@ -370,6 +371,7 @@
           "upload_file": {
             "contentMediaType": "application/octet-stream",
             "description": "Request value supplying upload file for this operation.",
+            "format": "binary",
             "title": "Upload File",
             "type": "string"
           }
@@ -403,6 +405,7 @@
           "upload_file": {
             "contentMediaType": "application/octet-stream",
             "description": "Request value supplying upload file for this operation.",
+            "format": "binary",
             "title": "Upload File",
             "type": "string"
           }
@@ -418,6 +421,7 @@
           "artifact": {
             "contentMediaType": "application/octet-stream",
             "description": "Uploaded release artifact validated before it can enter Network Boot storage.",
+            "format": "binary",
             "title": "Artifact",
             "type": "string"
           }
