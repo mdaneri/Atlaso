@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import selectors
 import subprocess
 import time
@@ -43,15 +44,94 @@ _ERRORS = (
     (b"error compacting", "VMware disk compaction failed."),
 )
 _RULES = _MESSAGES + _ERRORS
+_ANSI_SGR = re.compile(rb"\x1b\[[0-9;:]*m")
+_POWERCLI_PACKAGE = re.compile(
+    rb"(Saving locked PowerCLI module|Loaded locked PowerCLI module|PowerCLI failure inventory:) "
+    rb"((?:VCF|VMware)\.[A-Za-z0-9.]+ \d+(?:\.\d+){2,3})\s*$"
+)
+_POWERCLI_COMMAND = re.compile(
+    rb"(?:^|: )(Invoke-WebRequest|Import-Module|Get-FileHash|ExtractToDirectory|"
+    rb"Test-ModuleManifest|Get-PowerCLIConfiguration|Set-PowerCLIConfiguration):"
+)
+_POWERCLI_HTTP_ERROR = re.compile(rb"response status code does not indicate success:\s*([45]\d\d)\b", re.I)
+_POWERCLI_ERRORS = (
+    (b"powercli archive hash mismatch", "PowerCLI archive hash mismatch."),
+    (b"powercli content hash mismatch", "PowerCLI content hash mismatch."),
+    (b"powercli manifest version mismatch", "PowerCLI manifest version mismatch."),
+    (b"powercli lock omits dependency", "The PowerCLI lock is missing a required dependency."),
+    (b"powercli dependency guid mismatch", "PowerCLI dependency GUID mismatch."),
+    (b"powercli bundle top-level inventory", "PowerCLI bundle inventory does not match the lock."),
+    (b"powercli install destination already exists", "PowerCLI install destination already exists."),
+    (b"powercli requested version does not match", "PowerCLI requested version does not match the lock."),
+    (b"powercli discovery is ambiguous", "PowerCLI module discovery is ambiguous or outside the locked tree."),
+    (b"is not loaded", "A required PowerCLI module is not loaded."),
+    (b"with the specified version", "PowerShell could not find the specified module version."),
+    (b"fresh-process powercli ceip verification failed", "Fresh-process PowerCLI CEIP verification failed."),
+    (b"powercli appliance-wide ceip default is not disabled", "The appliance-wide PowerCLI CEIP default is enabled."),
+    (b"no space left on device", "No space left on device."),
+    (b"end of central directory record could not be found", "The ZIP end-of-central-directory record is missing."),
+    (b"certificate validation", "PowerCLI reported a certificate validation error."),
+    (b"ssl connection could not be established", "The SSL connection could not be established."),
+    (b"remote certificate is invalid", "The remote certificate is invalid."),
+    (b"connection refused", "The PowerCLI connection was refused."),
+    (b"temporary failure in name resolution", "Temporary failure in name resolution."),
+    (b"request was canceled due to the configured", "The HTTP request exceeded its configured timeout."),
+    (b"connection timed out", "The PowerCLI connection timed out."),
+    (b"permission denied", "Permission denied during PowerCLI provisioning."),
+)
 
 
 class PackerDiagnostics:
     """Process bounded records and emit only predefined messages."""
 
-    def __init__(self) -> None:
+    def __init__(self, powercli_modules: frozenset[bytes] = frozenset()) -> None:
         self._record = b""
         self._discard = False
         self._reported: set[str] = set()
+        self._powercli_modules = powercli_modules
+        self._powercli_active = False
+        self._powercli_error_seen = False
+
+    def _emit(self, label: str) -> None:
+        """Publish each approved label once."""
+        if label not in self._reported:
+            print(f"Packer: {label}", flush=True)
+            self._reported.add(label)
+
+    def _powercli_record(self, record: bytes) -> None:
+        """Extract only approved fields from the PowerCLI part of provisioning."""
+        record = _ANSI_SGR.sub(b"", record)
+        text = record.lower()
+        if b"installing vcf powercli" in text:
+            self._powercli_active = True
+            self._emit("PowerCLI diagnostic mode is active.")
+        if (b"verifying photon os updates after package install" in text
+                or b"installing atlaso python environment" in text):
+            self._powercli_active = False
+        if not self._powercli_active:
+            return
+
+        package = _POWERCLI_PACKAGE.search(record)
+        if package and package[2] in self._powercli_modules:
+            self._emit(f"{package[1].decode('ascii')} {package[2].decode('ascii')}.")
+
+        command = _POWERCLI_COMMAND.search(record)
+        status = _POWERCLI_HTTP_ERROR.search(record)
+        if command:
+            self._emit(f"PowerCLI failing operation: {command[1].decode('ascii')}.")
+            self._powercli_error_seen = True
+        if status:
+            self._emit(f"PowerCLI HTTP error: {status[1].decode('ascii')}.")
+            self._powercli_error_seen = True
+        for marker, message in _POWERCLI_ERRORS:
+            if marker in text:
+                self._emit(f"PowerCLI error: {message}")
+                self._powercli_error_seen = True
+
+        if b"script exited with non-zero exit status" in text:
+            if not self._powercli_error_seen:
+                self._emit("PowerCLI failed without a recognized exception detail.")
+            self._powercli_active = False
 
     def feed(self, chunk: bytes) -> None:
         """Accept a pipe read without retaining oversized records.
@@ -76,24 +156,30 @@ class PackerDiagnostics:
         fields = self._record.split(b",", 4)
         if len(fields) != 5 or not fields[0].isdigit() or fields[2] != b"ui":
             return
-        kind, text = fields[3], fields[4].lower()
+        kind, record = fields[3:]
         if kind not in (b"say", b"message", b"error"):
             return
+        text = record.lower()
         for marker, label in _RULES:
-            if marker in text and label not in self._reported:
-                print(f"Packer: {label}", flush=True)
-                self._reported.add(label)
+            if marker in text:
+                self._emit(label)
+        if self._powercli_modules:
+            self._powercli_record(record)
 
 
-def read_packer_progress(process: subprocess.Popen[bytes], output: BinaryIO, deadline: float) -> None:
+def read_packer_progress(
+    process: subprocess.Popen[bytes], output: BinaryIO, deadline: float, *,
+    powercli_modules: frozenset[bytes] = frozenset(),
+) -> None:
     """Drain Packer stdout under the same deadline as the native process.
 
     Args:
         process: Owned Packer process controlling the output stream.
         output: Packer stdout pipe, limited to the current build process group.
         deadline: Monotonic deadline shared with the process wait.
+        powercli_modules: Public package identities from the signed release lock, or empty for ordinary logging.
     """
-    diagnostics = PackerDiagnostics()
+    diagnostics = PackerDiagnostics(powercli_modules)
     with selectors.DefaultSelector() as selector:
         selector.register(output, selectors.EVENT_READ)
         while True:
