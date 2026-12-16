@@ -97,9 +97,11 @@ topology-derived `atlaso-path-*` identity, and an exact 500 GiB capacity. Before
 `atlaso-data-disks.service` resolves the root filesystem's complete inverse block-device dependency tree and requires
 exactly one physical operating-system disk. It excludes only that disk, verifies both fixed data disks, and rejects
 missing, extra, reordered, ambiguous, read-only, in-use, raw-device-open, or identity/capacity-mismatched devices. It
-formats only the two verified blank whole disks as ext4,
-persists their
-UUIDs in `/etc/fstab`, and mounts them at the fixed paths before `atlaso.service` starts. Existing correctly labeled
+formats only the two verified blank whole disks as ext4, persists their UUIDs in `/etc/fstab`, and mounts them at the
+fixed paths before `atlaso.service` starts. Each fstab update stages a replacement in the same directory, preserves the
+file's owner and mode, and flushes the replacement before renaming it atomically. Failures before the rename preserve
+the previous file. If the directory flush fails after the rename, the service reports failure and retries on the next
+start. Existing correctly labeled
 ext4 disks must occupy their assigned identities and are mounted without reformatting. Each occupied or newly mounted
 fixed path must report the expected UUID and resolve its block-device source to the trusted disk identity; a cloned
 duplicate-UUID filesystem therefore fails closed. Once both fixed disks are

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import textwrap
@@ -67,6 +68,7 @@ def _run_mount_script(
     root_source: Path | None = None,
     root_disks: list[Path] | None = None,
     virtualization_provider: str = "",
+    fstab_failure: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
     """Execute the appliance mount script against fake block-device commands.
 
@@ -84,6 +86,7 @@ def _run_mount_script(
         root_source: Optional root-filesystem source exposed by ``findmnt``.
         root_disks: Optional physical disks exposed as ancestors of the root source.
         virtualization_provider: Optional fixed provider used with the shared checked-in policy.
+        fstab_failure: Optional publication boundary to fail for regression coverage.
 
     Returns:
         Completed shell process and recorded ``mkfs.ext4`` argument lists.
@@ -108,6 +111,49 @@ def _run_mount_script(
     bsg_device_root.mkdir(parents=True)
     raw_device_root.mkdir(parents=True)
     fake_bin.mkdir()
+
+    if fstab_failure is not None:
+        python_path = shutil.which("python3")
+        if python_path is None:
+            pytest.skip("the atomic fstab behavior test requires Python 3")
+        fault_injection = textwrap.dedent(
+            f"""\
+            import os
+            import stat
+            import sys
+
+            failure = {fstab_failure!r}
+            real_fsync = os.fsync
+            real_replace = os.replace
+
+            def fsync(fd):
+                stage = "directory_fsync" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file_fsync"
+                if stage == failure:
+                    raise OSError(f"injected {{stage}} failure")
+                real_fsync(fd)
+
+            def replace(*args, **kwargs):
+                if failure == "replace":
+                    raise OSError("injected atomic replace failure")
+                real_replace(*args, **kwargs)
+
+            os.fsync = fsync
+            os.replace = replace
+            sys.argv = sys.argv[2:]
+            exec(compile(sys.stdin.read(), "<fstab-writer>", "exec"))
+            """
+        )
+        python_wrapper = fake_bin / "python3"
+        python_wrapper.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = "-I" ] && [ "$2" = "-" ]; then\n'
+            f"  exec {shlex.quote(python_path)} -I -c "
+            + shlex.quote(fault_injection)
+            + ' "$@"\n'
+            f"fi\nexec {shlex.quote(python_path)} \"$@\"\n",
+            encoding="utf-8",
+        )
+        python_wrapper.chmod(0o755)
 
     root_partition = dev_root / "sda1"
     root_partition.touch()
@@ -426,6 +472,111 @@ def test_vmware_first_boot_formats_only_fixed_identity_disks(tmp_path: Path):
     assert [call[call.index("-L") + 1] for call in calls] == ["ATLASO_DEPOT", "ATLASO_BKUP"]
     assert [Path(call[-1]).name for call in calls] == ["sdc", "sdd"]
     assert all("atlaso-path-test-" not in call[-1] for call in calls)
+
+
+@pytest.mark.parametrize("failure", ["file_fsync", "replace"])
+def test_fstab_publication_failure_preserves_original_and_cleans_candidate(
+    tmp_path: Path, failure: str
+):
+    """Keep the existing fstab intact when staging or atomic publication fails.
+
+    Args:
+        tmp_path: Pytest-provided isolated filesystem root.
+        failure: Candidate flush or atomic replacement boundary to fail.
+    """
+    original_fstab = (
+        b"# appliance mounts\n"
+        b"UUID=root-uuid / ext4 defaults 0 1\n"
+        b"UUID=old-depot /mnt/atlaso-vcf-offline-depot ext4 defaults 0 2\n"
+        b"UUID=older-depot /mnt/atlaso-vcf-offline-depot ext4 defaults 0 2\n"
+        b"UUID=backup-uuid /mnt/atlaso-vcf-backups ext4 defaults 0 2\n"
+    )
+
+    unrelated_candidate = tmp_path / ".fstab.other-invocation"
+    unrelated_candidate.write_bytes(b"other invocation")
+    completed, _ = _run_mount_script(
+        tmp_path,
+        _vmware_disks(tmp_path),
+        depot_tuple="0:2:0",
+        backup_tuple="0:3:0",
+        fstab=original_fstab.decode("ascii"),
+        fstab_failure=failure,
+    )
+
+    assert completed.returncode != 0
+    assert "fstab replacement failed before publication" in completed.stderr
+    assert (tmp_path / "fstab").read_bytes() == original_fstab
+    assert list(tmp_path.glob(".fstab.*")) == [unrelated_candidate]
+    assert unrelated_candidate.read_bytes() == b"other invocation"
+
+
+def test_fstab_directory_flush_failure_reports_installed_replacement(tmp_path: Path):
+    """Report incomplete durability after the atomic replacement succeeds.
+
+    Args:
+        tmp_path: Pytest-provided isolated filesystem root.
+    """
+    root_entry = "UUID=root-uuid / ext4 defaults 0 1\n"
+    backup_entry = "UUID=old-backup /mnt/atlaso-vcf-backups ext4 defaults 0 2\n"
+    completed, _ = _run_mount_script(
+        tmp_path,
+        _vmware_disks(tmp_path),
+        depot_tuple="0:2:0",
+        backup_tuple="0:3:0",
+        fstab=root_entry + backup_entry,
+        fstab_failure="directory_fsync",
+    )
+
+    assert completed.returncode != 0
+    assert "fstab was replaced but its parent directory could not be synced" in completed.stderr
+    assert (tmp_path / "fstab").read_text(encoding="ascii") == (
+        root_entry
+        + backup_entry
+        + "UUID=uuid-atlaso_depot /mnt/atlaso-vcf-offline-depot ext4 defaults,nofail,x-systemd.device-timeout=30s 0 2\n"
+    )
+    assert list(tmp_path.glob(".fstab.*")) == []
+
+
+def test_fstab_atomic_rewrite_preserves_metadata_and_managed_entries(tmp_path: Path):
+    """Replace managed entries once while preserving unrelated fstab metadata.
+
+    Args:
+        tmp_path: Pytest-provided isolated filesystem root.
+    """
+    fstab_path = tmp_path / "fstab"
+    fstab_path.touch(mode=0o640)
+    original_metadata = fstab_path.stat()
+    original_fstab = (
+        b"# appliance mounts\n"
+        b"UUID=root-uuid / ext4 defaults 0 1\n"
+        b"UUID=old-depot /mnt/atlaso-vcf-offline-depot ext4 defaults 0 2\n"
+        b"UUID=older-depot /mnt/atlaso-vcf-offline-depot ext4 defaults 0 2\n"
+        b"UUID=backup-uuid /mnt/atlaso-vcf-backups ext4 defaults 0 2\n"
+    )
+
+    completed, _ = _run_mount_script(
+        tmp_path,
+        _vmware_disks(tmp_path),
+        depot_tuple="0:2:0",
+        backup_tuple="0:3:0",
+        fstab=original_fstab.decode("ascii"),
+    )
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    expected_fstab = (
+        b"# appliance mounts\n"
+        b"UUID=root-uuid / ext4 defaults 0 1\n"
+        b"UUID=uuid-atlaso_depot /mnt/atlaso-vcf-offline-depot ext4 "
+        b"defaults,nofail,x-systemd.device-timeout=30s 0 2\n"
+        b"UUID=uuid-atlaso_bkup /mnt/atlaso-vcf-backups ext4 "
+        b"defaults,nofail,x-systemd.device-timeout=30s 0 2\n"
+    )
+    assert fstab_path.read_bytes() == expected_fstab
+    actual_metadata = fstab_path.stat()
+    assert actual_metadata.st_mode == original_metadata.st_mode
+    assert actual_metadata.st_uid == original_metadata.st_uid
+    assert actual_metadata.st_gid == original_metadata.st_gid
+    assert list(tmp_path.glob(".fstab.*")) == []
 
 
 def test_vmware_first_boot_resolves_mapper_root_to_physical_os_disk(tmp_path: Path):

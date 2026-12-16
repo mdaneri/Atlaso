@@ -612,15 +612,63 @@ preflight() {
 }
 
 ensure_fstab_entry() {
-  uuid="$1"
-  mountpoint="$2"
-  tmp="$(mktemp)"
-  if [ -f "$FSTAB_PATH" ]; then
-    awk -v mountpoint="$mountpoint" '$2 != mountpoint { print }' "$FSTAB_PATH" >"$tmp"
-  fi
-  printf 'UUID=%s %s ext4 defaults,nofail,x-systemd.device-timeout=30s 0 2\n' "$uuid" "$mountpoint" >>"$tmp"
-  cat "$tmp" >"$FSTAB_PATH"
-  rm -f "$tmp"
+  python3 -I - "$FSTAB_PATH" "$1" "$2" <<'PY'
+import os
+import stat
+import sys
+import tempfile
+from pathlib import Path
+
+target = Path(sys.argv[1])
+uuid, mountpoint = map(os.fsencode, sys.argv[2:])
+candidate_path = None
+published = False
+
+
+def open_fstab(path, flags):
+    return os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
+
+
+try:
+    parent = os.open(target.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.name}.", delete=False) as candidate:
+            candidate_path = Path(candidate.name)
+            mode = 0o644
+            try:
+                source = open(target, "rb", opener=open_fstab)
+            except FileNotFoundError:
+                source = None
+            if source is not None:
+                with source:
+                    original = os.fstat(source.fileno())
+                    if not stat.S_ISREG(original.st_mode):
+                        raise OSError("fstab must be a regular file")
+                    for line in source:
+                        fields = line.split(None, 2)
+                        if len(fields) < 2 or fields[0].startswith(b"#") or fields[1] != mountpoint:
+                            candidate.write(line if line.endswith(b"\n") else line + b"\n")
+                mode = stat.S_IMODE(original.st_mode)
+                os.fchown(candidate.fileno(), original.st_uid, original.st_gid)
+
+            candidate.write(b"UUID=" + uuid + b" " + mountpoint + b" ext4 defaults,nofail,x-systemd.device-timeout=30s 0 2\n")
+            candidate.flush()
+            os.fchmod(candidate.fileno(), mode)
+            os.fsync(candidate.fileno())
+
+        # A failed rename must never fall back to copying into the live file.
+        os.replace(candidate_path, target)
+        published = True
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+        if candidate_path is not None and not published:
+            candidate_path.unlink()
+except OSError as error:
+    if published:
+        sys.exit(f"fstab was replaced but its parent directory could not be synced: {error}")
+    sys.exit(f"fstab replacement failed before publication: {error}")
+PY
 }
 
 ensure_mount() {
@@ -753,7 +801,7 @@ main() {
     verify_existing_vcf_mount "$2" "$1"
     return
   fi
-  for command in findmnt lsblk blkid readlink mkfs.ext4 mount awk head sed stat; do
+  for command in findmnt lsblk blkid readlink mkfs.ext4 mount awk head sed stat python3; do
     if ! command -v "$command" >/dev/null 2>&1; then
       fail "$command is required to prepare Atlaso data disks"
     fi
