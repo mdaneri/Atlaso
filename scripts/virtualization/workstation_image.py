@@ -393,7 +393,7 @@ def build(state: Path, run_id: int) -> Path:
             cwd=private, env=settings,
         )
         _run(
-            ["packer", "build", "-machine-readable", f"-var-file={variables}", template], "Packer build", 7200,
+            ["packer", "build", "-machine-readable", f"-var-file={variables}", template], "Packer build", 3 * 60 * 60,
             cwd=private, env=settings, monitor_packer=True,
         )
         _prove_stopped(vmx)

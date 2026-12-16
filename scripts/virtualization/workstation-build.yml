@@ -50,7 +50,7 @@ jobs:
     if: github.repository == 'mdaneri/atlaso-vmware-build' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, atlaso-vmware-workstation]
     environment: vmware-build
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - name: Select the reviewed build tools and create owned state
         id: state
