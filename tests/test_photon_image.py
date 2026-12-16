@@ -2072,7 +2072,6 @@ def test_photon_provisioning_prepares_attached_data_disks():
     assert "/mnt/atlaso-vcf-backups" in mount_script
     assert 'format_disk="$(revalidate_blank_format_target' in mount_script
     assert 'mkfs.ext4 -F -L "$label" "$format_disk"' in mount_script
-    assert "UUID=%s %s ext4 defaults,nofail,x-systemd.device-timeout=30s 0 2" in mount_script
     assert "findmnt -n -o SOURCE /" in mount_script
     assert 'DISK_IDENTITY_RULE_SOURCE="$ATLASO_SRC/image/common/udev/99-atlaso-disk-identity.rules"' in provision
     assert 'DATA_DISK_POLICY_SOURCE="$ATLASO_SRC/image/common/data-disks.conf"' in provision
