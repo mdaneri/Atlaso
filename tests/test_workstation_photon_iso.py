@@ -21,6 +21,9 @@ def iso_paths(tmp_path_factory, monkeypatch):
         monkeypatch: Pytest fixture for substituting the cache location and digest.
     """
     tmp_path = tmp_path_factory.mktemp("iso")
+    if os.name == "nt":
+        # The full SHA-512 cache filename may exceed MAX_PATH in a deep checkout.
+        tmp_path = Path("\\\\?\\" + str(tmp_path))
     cache = tmp_path / "cache"
     cache.mkdir()
     state = tmp_path / "state"
@@ -41,7 +44,7 @@ def test_first_run_caches_a_verified_download_and_later_run_reuses_it(iso_paths,
     state, cached = iso_paths
     calls = []
     if os.name != "posix":
-        # NTFS read-only attributes block unlink, unlike the runner's POSIX permissions.
+        # Keep the test output removable under Windows' read-only attribute rules.
         monkeypatch.setattr(Path, "chmod", lambda path, mode: None)
 
     def download(command, stage, seconds, *, cwd):
@@ -56,9 +59,13 @@ def test_first_run_caches_a_verified_download_and_later_run_reuses_it(iso_paths,
         calls.append(stage)
         assert cwd == state
         assert not cached.exists()
+        assert command[1] == "--disable"
         assert command[command.index("--max-time") + 1] == "1800"
         assert seconds > 1800
-        Path(command[command.index("--output") + 1]).write_bytes(ISO_BYTES)
+        partial = Path(command[command.index("--output") + 1])
+        assert partial.parent == cached.parent
+        assert partial.suffix == ".part"
+        partial.write_bytes(ISO_BYTES)
 
     monkeypatch.setattr(image, "_run", download)
 
@@ -67,42 +74,99 @@ def test_first_run_caches_a_verified_download_and_later_run_reuses_it(iso_paths,
     if os.name == "posix":
         assert stat.S_IMODE(cached.stat().st_mode) == 0o400
     assert not (state / "photon.iso").exists()
+    assert list(cached.parent.iterdir()) == [cached]
     assert image._photon_iso(state) == cached
     assert calls == ["Fetch the pinned Photon ISO"]
 
 
-@pytest.mark.parametrize("already_cached", [False, True])
-def test_corrupt_iso_is_preserved_and_never_used(iso_paths, monkeypatch, already_cached):
-    """Fail verification and retain unexpected input for diagnosis.
+def test_corrupt_download_is_preserved_and_never_cached(iso_paths, monkeypatch):
+    """Fail verification and retain a rejected download in run state.
 
     Args:
         iso_paths: Test state directory and expected cache file.
         monkeypatch: Pytest fixture for replacing the downloader.
-        already_cached: Whether to place the incorrect bytes in the cache first.
     """
     state, cached = iso_paths
     corrupt = b"unexpected input"
-    if already_cached:
-        cached.write_bytes(corrupt)
 
-    def download(*args, **kwargs):
+    def download(command, stage, seconds, *, cwd):
         """Supply incorrect download bytes on a cache miss.
 
         Args:
-            *args: Positional arguments from the production process runner.
-            **kwargs: Keyword arguments from the production process runner.
+            command: Native command and arguments.
+            stage: Progress label for the download.
+            seconds: Native process deadline.
+            cwd: Invocation-owned working directory.
         """
-        assert not already_cached
-        (state / "photon.iso").write_bytes(corrupt)
+        Path(command[command.index("--output") + 1]).write_bytes(corrupt)
 
     monkeypatch.setattr(image, "_run", download)
 
     with pytest.raises(image.WorkstationBuildError, match="digest did not match"):
         image._photon_iso(state)
 
-    suspect = cached if already_cached else state / "photon.iso"
-    assert suspect.read_bytes() == corrupt
-    assert cached.exists() == already_cached
+    assert (state / "photon.iso").read_bytes() == corrupt
+    assert not list(cached.parent.iterdir())
+
+
+def test_corrupt_cache_entry_is_replaced_and_retained_for_diagnosis(iso_paths, monkeypatch):
+    """Recover a corrupt cache entry without requiring manual intervention.
+
+    Args:
+        iso_paths: Test state directory and expected cache file.
+        monkeypatch: Pytest fixture for replacing the downloader.
+    """
+    state, cached = iso_paths
+    corrupt = b"unexpected cached bytes"
+    cached.write_bytes(corrupt)
+
+    def download(command, stage, seconds, *, cwd):
+        """Supply valid replacement bytes while the cache still holds the rejected input.
+
+        Args:
+            command: Native command and arguments.
+            stage: Progress label for the download.
+            seconds: Native process deadline.
+            cwd: Invocation-owned working directory.
+        """
+        assert cached.read_bytes() == corrupt
+        Path(command[command.index("--output") + 1]).write_bytes(ISO_BYTES)
+
+    monkeypatch.setattr(image, "_run", download)
+
+    assert image._photon_iso(state) == cached
+    assert cached.read_bytes() == ISO_BYTES
+    assert (state / "rejected-cached-photon.iso").read_bytes() == corrupt
+
+
+def test_interrupted_download_with_unproven_exit_stays_unpublished(iso_paths, monkeypatch):
+    """Keep a possibly active download away from the published cache entry.
+
+    Args:
+        iso_paths: Test state directory and expected cache file.
+        monkeypatch: Pytest fixture for replacing the downloader.
+    """
+    state, cached = iso_paths
+
+    def download(command, stage, seconds, *, cwd):
+        """Leave a partial file and fail to prove its writer stopped.
+
+        Args:
+            command: Native command and arguments.
+            stage: Progress label for the download.
+            seconds: Native process deadline.
+            cwd: Invocation-owned working directory.
+        """
+        Path(command[command.index("--output") + 1]).write_bytes(b"partial")
+        raise image.WorkstationProcessError("Transfer still active")
+
+    monkeypatch.setattr(image, "_run", download)
+
+    with pytest.raises(image.WorkstationProcessError, match="Transfer still active"):
+        image._photon_iso(state)
+    assert not cached.exists()
+    partial, = cached.parent.glob("*.part")
+    assert partial.read_bytes() == b"partial"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Runner directory admission uses POSIX ownership and modes")

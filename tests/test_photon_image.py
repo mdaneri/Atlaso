@@ -999,7 +999,7 @@ def test_photon_kickstart_generator_is_canonical_and_provider_specific(tmp_path)
         assert "/opt/atlaso/bin/atlaso-finalize-image-build ${var.ssh_username}" in template
         assert "/usr/local/sbin/atlaso-finalize-image-build" not in template
         assert "userdel -r ${var.ssh_username}" not in template
-        assert "| base64 -d | sudo -S -E sh -c" in template
+        assert template.count("| base64 -d | sudo -S -E env {{ .Vars }} {{ .Path }}") == 3
 
     finalizer = Path("image/common/scripts/finalize-image-build.sh").read_text(encoding="utf-8")
     uid_capture = finalizer.index('build_uid=$(printf')
@@ -1028,6 +1028,34 @@ def test_photon_kickstart_generator_is_canonical_and_provider_specific(tmp_path)
     assert 'install -o root -g root -m 0700 "$IMAGE_BUILD_FINALIZER_SOURCE"' in provision
     assert '"$ATLASO_HOME/bin/atlaso-finalize-image-build"' in provision
     assert "/usr/local/sbin/atlaso-finalize-image-build" not in provision
+
+
+def test_workstation_packer_provisioner_preserves_multiple_dns_servers() -> None:
+    """Run the rendered provisioner command with the default space-separated builder DNS."""
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = str(Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe")
+    if not bash or not Path(bash).is_file():
+        pytest.skip("A local Bash is required to run the Packer command fixture")
+
+    template = Path("image/vmware-workstation/atlaso-photon.pkr.hcl").read_text(encoding="utf-8")
+    commands = re.findall(r'execute_command\s*= "([^"]+)"', template)
+    assert commands
+    for command in commands:
+        rendered = (
+            command.replace("${local.ssh_password_stdin_base64}", "Cg==")
+            .replace("{{ .Vars }}", "ATLASO_MGMT_DNS='1.1.1.1 9.9.9.9'")
+            .replace("{{ .Path }}", "/usr/bin/printenv ATLASO_MGMT_DNS")
+        )
+        result = subprocess.run(
+            [bash, "-s"],
+            input=f'sudo() {{ shift 2; "$@"; }}\n{rendered}\n',
+            capture_output=True,
+            check=True,
+            text=True,
+            timeout=10,
+        )
+        assert result.stdout == "1.1.1.1 9.9.9.9\n"
 
 
 @requires_windows_image_fixture

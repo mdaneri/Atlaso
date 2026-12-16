@@ -331,7 +331,8 @@ The private Workstation workflow runs on GitHub Actions and exports a complete V
 Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner. Register the runner with the
 `atlaso-vmware-workstation` label in the private build repository. Provide a builder-owned mode-0700
 `/srv/atlaso-build` with at least 140 GiB free and verify the Workstation NAT and host-only networks. Leave the
-production appliance networks for the OVF import.
+production appliance networks for the OVF import. The build guest uses DHCP for DNS and passes an empty static DNS
+list to the Packer template, including templates from earlier signed releases.
 
 1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
    `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.
@@ -346,14 +347,62 @@ production appliance networks for the OVF import.
    **VMware-OVF** artifact from the run. Keep both payload disks, the descriptor, the manifest, and provenance together.
 
 The runner keeps the pinned upstream Photon ISO in `/srv/atlaso-build/.photon-iso-cache` and verifies its SHA-512
-on every use. The first run can spend up to 30 minutes fetching the ISO over HTTPS. Only a complete,
-verified download enters the cache. If verification fails, the run stops and retains the file for diagnosis.
-The unattended installation media is generated separately in the run-private directory.
+on every use. A cache miss can spend up to 30 minutes fetching the ISO over HTTPS. The runner replaces a corrupt
+cache entry with a verified download and keeps a copy of the rejected file in the run directory. A failed download
+stops the run and keeps its partial file for diagnosis. The runner publishes only complete, verified downloads to the
+cache and generates unattended installation media separately in the run-private directory.
 
 If a run fails, retain its exact runner directory and original intent and ownership records under
 `/srv/atlaso-build` for diagnosis. Verify the state of the original VM before recovering or removing its files.
+A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Raw Packer output
+stays off the job log and is discarded.
 A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
 [protected release procedure](#protected-release-runners).
+
+### Watch the live build console
+
+On a desktop with Python 3.14, Tk, and OpenSSH, run this command from the Atlaso checkout while the build VM is running.
+
+```powershell
+python -m scripts.virtualization.workstation_console --run-id 123456789 --attempt 2 --host workstation-builder --minutes 10
+```
+
+Use the run ID from Actions and its current attempt number. Select the runner's trusted SSH hostname, address, or
+direct SSH alias with `--host`. The viewer signs in as `builder` using a key already loaded into the operator's SSH
+agent. Verify the runner's host key through the site's trusted process and configure the existing `known_hosts`
+entry or `HostKeyAlias` before connecting. Use an alias without `IdentityFile` or `CertificateFile` entries.
+
+The Linux runner must have `cryptography` with the TripleDES compatibility module available to `python3 -I`,
+Workstation in its standard installation, and `ss` from iproute2. The viewer checks the original run and VM intent
+records, native VM inventory, and the VMware process that owns both the loopback listener and the accepted connection.
+On runners where Workstation hides process ownership from `builder`, install the reviewed
+[console inspector](../../scripts/virtualization/workstation_console_inspect.py) from a trusted administrator
+checkout on the Linux runner. Verify the existing `/usr/local/libexec` directory is owned by root and writable only
+by root. With the destination absent, install the inspector from the reviewed source.
+
+```bash
+sudo install -o root -g root -m 0755 scripts/virtualization/workstation_console_inspect.py \
+  /usr/local/libexec/atlaso-workstation-console-inspect
+```
+
+The inspector uses the runner's system Python and only returns the socket or executable of a builder-owned
+Workstation process on the selected loopback endpoint.
+
+From the runner's administrator session, use `visudo -f /etc/sudoers.d/atlaso-workstation-console` to grant `builder`
+the following single command. Run `visudo -c` to check the full policy. The grant takes effect without a service
+restart.
+
+```sudoers
+builder ALL=(root) NOPASSWD: /usr/local/libexec/atlaso-workstation-console-inspect *
+```
+
+The viewer refuses the connection when it cannot prove ownership. A refused connection leaves the build available
+for diagnosis through its Actions run.
+
+The view opens for 1 to 30 minutes, with a default of 10. Close the window to end the viewing session. The worker
+uses the disposable VNC password on the Linux runner and sends only compressed framebuffer pixels through SSH.
+The window scales the complete framebuffer to fit while preserving its aspect ratio. It displays the shared
+console without guest input, port forwarding, saved frames, or build log output.
 
 ## Trial OVA build on Linux
 

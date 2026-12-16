@@ -12,6 +12,7 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from scripts.virtualization.workstation_credentials import (
     CredentialError,
     load_build_passwords,
 )
+from scripts.virtualization.workstation_packer_diagnostics import read_packer_progress
 from scripts.virtualization.workstation_release import COMMIT, RELEASE_TAG, TRUST_KEY
 
 PHOTON_ISO_URL = "https://packages.broadcom.com/photon/5.0/GA/iso/photon-5.0-dde71ec57.x86_64.iso"
@@ -120,7 +122,8 @@ def _terminate_group(process: subprocess.Popen[bytes]) -> None:
 
 
 def _run(
-    command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None
+    command: list[str], stage: str, seconds: int, *, cwd: Path, env: dict[str, str] | None = None,
+    monitor_packer: bool = False,
 ) -> None:
     """Bound a native command without copying its potentially sensitive output to Actions.
 
@@ -130,6 +133,7 @@ def _run(
         seconds: Timeout for the native command.
         cwd: Invocation-owned working directory.
         env: Optional explicit child environment.
+        monitor_packer: Read machine-readable Packer events to publish fixed diagnostics.
     """
     print(stage, flush=True)
     with subprocess.Popen(
@@ -138,12 +142,15 @@ def _run(
         env=env,
         start_new_session=True,
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if monitor_packer else subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     ) as process:
         try:
-            code = process.wait(timeout=seconds)
-        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            deadline = time.monotonic() + seconds
+            if process.stdout is not None:
+                read_packer_progress(process, process.stdout, deadline)
+            code = process.wait(timeout=max(0, deadline - time.monotonic()))
+        except (subprocess.TimeoutExpired, KeyboardInterrupt, OSError):
             _terminate_group(process)
             raise WorkstationBuildError(f"{stage} stopped before completion.") from None
         if _group_alive(process.pid):
@@ -196,17 +203,6 @@ def _kickstart(passwords: BuildPasswords) -> dict[str, Any]:
     }
 
 
-def _verify_photon_iso(path: Path) -> Path:
-    """Admit only the bytes of the exact upstream boot ISO.
-
-    Args:
-        path: Cached or newly downloaded ISO to verify.
-    """
-    if _hash(path, "sha512") != PHOTON_ISO_HASH:
-        raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
-    return path
-
-
 def _photon_iso_cache() -> Path:
     """Require a runner-owned directory for the shared public boot media."""
     cache = BUILDER_ROOT / ".photon-iso-cache"
@@ -218,36 +214,44 @@ def _photon_iso_cache() -> Path:
 
 
 def _photon_iso(state: Path) -> Path:
-    """Read the verified runner cache or publish an exact download from this run.
+    """Read the verified runner cache or atomically publish a verified download.
 
     Args:
-        state: Invocation-owned directory for staging the download.
+        state: Invocation-owned directory on the builder filesystem for retained diagnostics.
     """
     cache = _photon_iso_cache()
     cached = cache / f"photon-{PHOTON_ISO_HASH}.iso"
     if cached.exists() or cached.is_symlink():
         print("Verify the cached Photon ISO", flush=True)
-        return _verify_photon_iso(cached)
+        if _hash(cached, "sha512") == PHOTON_ISO_HASH:
+            return cached
+        os.link(cached, state / "rejected-cached-photon.iso")
+        print("The cached Photon ISO failed verification; fetch a replacement", flush=True)
 
-    original = state / "photon.iso"
-    with original.open("xb"):
-        pass
-    _run(
-        [
-            "curl", "--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
-            "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "1800",
-            "--output", str(original), PHOTON_ISO_URL,
-        ],
-        "Fetch the pinned Photon ISO", 1810, cwd=state,
-    )
-    _verify_photon_iso(original)
-    original.chmod(0o400)
+    descriptor, name = tempfile.mkstemp(prefix=f".{cached.name}.", suffix=".part", dir=cache)
+    os.close(descriptor)
+    partial = Path(name)
     try:
-        # One complete file wins publication. A competing entry is never replaced.
-        os.link(original, cached)
-    except FileExistsError:
-        _verify_photon_iso(cached)
-    original.unlink()
+        _run(
+            [
+                "curl", "--disable", "--silent", "--show-error", "--fail", "--location", "--proto", "=https",
+                "--proto-redir", "=https", "--connect-timeout", "10", "--max-time", "1800",
+                "--output", str(partial), PHOTON_ISO_URL,
+            ],
+            "Fetch the pinned Photon ISO", 1810, cwd=state,
+        )
+        if _hash(partial, "sha512") != PHOTON_ISO_HASH:
+            raise WorkstationBuildError("Photon ISO digest did not match the approved boot media.")
+        partial.chmod(0o400)
+        # Concurrent publishers can only replace the entry with the same verified bytes.
+        partial.replace(cached)
+    except WorkstationProcessError:
+        # A download process whose termination is uncertain still owns its partial file.
+        raise
+    except (OSError, WorkstationBuildError):
+        os.link(partial, state / "photon.iso")
+        partial.unlink()
+        raise
     return cached
 
 
@@ -407,6 +411,8 @@ def build(state: Path, run_id: int) -> Path:
             "builder_static_ip": "",
             "builder_static_netmask": "",
             "builder_static_gateway": "",
+            # DHCP supplies DNS. Older signed templates also split space-separated DNS in sh -c.
+            "builder_static_dns": [],
             "dry_run_system_adapters": False,
         })
         del passwords
@@ -425,11 +431,14 @@ def build(state: Path, run_id: int) -> Path:
             [sys.executable, "-B", str(TOOL_ROOT / "scripts/check_packer_plugins.py"), "--packer", "packer", template],
             "Verify the resolved VMware plugin", 45, cwd=private, env=settings,
         )
-        for operation, seconds in (("validate", 120), ("build", 7200)):
-            _run(
-                ["packer", operation, f"-var-file={variables}", template],
-                f"Packer {operation}", seconds, cwd=private, env=settings,
-            )
+        _run(
+            ["packer", "validate", f"-var-file={variables}", template], "Packer validate", 120,
+            cwd=private, env=settings,
+        )
+        _run(
+            ["packer", "build", "-machine-readable", f"-var-file={variables}", template], "Packer build", 7200,
+            cwd=private, env=settings, monitor_packer=True,
+        )
         _prove_stopped(vmx)
     except WorkstationProcessError:
         termination_unproven = True

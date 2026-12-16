@@ -454,10 +454,16 @@ confirmation targets only those jobs and is not scheduled for ordinary interrupt
 Only actual successful rollback retires the journal and releases the lock;
 failed confirmation remains pending. Shutdown waits for the bounded consumer instead of detaching it.
 
-When rollback restores the pre-routing-domain DHCP configuration, the management subnet and DHCP host routes can
-return to the main table. Atlaso can retire their temporary table-100 copies once it verifies the original live
-on-link routes in main and confirms that the transition's unbound IPv4 fallback is the only selector for table 100.
-The local-source guard stays active until the remaining rollback checks succeed.
+After a same-address DHCP-to-static handoff to Access with Management UI, the original address selects table 200.
+Atlaso can retire temporary table-100 routes while the transition's exact unbound IPv4 lookup pair remains. The
+table-100 fallback suppresses defaults. For on-link routes, Atlaso verifies that the earlier main-table lookup covers
+the retiring route on the same interface and source. The static connected prefix can cover a DHCP gateway host route.
+Any additional selector for table 100 still requires a usable replacement in that table before retirement.
+
+When rollback restores a pre-routing-domain DHCP configuration, Atlaso checks for the original live management
+subnet, DHCP host routes, and DHCP default in main before retiring their temporary table-100 copies when the unbound
+IPv4 fallback is the only selector for table 100. The local-source guard stays active until the remaining rollback
+checks succeed.
 
 Runtime additions to the captured old listener set exclude tentative, conflicted, deprecated, expired, and unpreferred
 addresses, matching normal inventory eligibility. Explicitly configured listener addresses remain mandatory.
