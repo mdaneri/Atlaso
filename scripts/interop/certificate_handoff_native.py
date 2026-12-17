@@ -22,7 +22,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from certificate_ca_baseline import baseline_address, baseline_mode
+from certificate_ca_baseline import (
+    DHCP_CONFLICT_SCENARIOS,
+    baseline_address,
+    baseline_mode,
+)
 from certificate_iso_identity import reviewed_helper_identity
 from certificate_peer_proof import Refusal as PeerProofRefusal
 from certificate_peer_proof import admit_receipts as admit_private_receipts
@@ -744,13 +748,17 @@ def main():
     try:
         plan = json.loads(Path(args.plan).read_text())
         ordinary_rotation = plan.get("scenario") == "ordinary-ca-rotation"
+        dhcp_conflict = plan.get("scenario") in DHCP_CONFLICT_SCENARIOS
         inspect_active_wheel = plan.get("appliance_media") == "ova" or "iso_wheel_deployment" in plan
         try:
             mode = baseline_mode(plan)
         except ValueError:
             raise Refusal("plan_contract") from None
         if (plan_pr(plan) != plan.get("pr") or not plan.get("source_commit")
-                or plan.get("scenario") not in ("static-success", "dhcp-reject", "ordinary-ca-rotation")
+                or (plan.get("scenario") not in ("static-success", "dhcp-reject", "ordinary-ca-rotation")
+                    and not dhcp_conflict)
+                or (dhcp_conflict and (plan.get("trust_model") != "trusted-host" or mode != "static"
+                    or plan.get("interface") != "eth0"))
                 or (ordinary_rotation and (plan.get("trust_model") != "trusted-host"
                     or plan.get("deployed_commit") != plan.get("source_commit")
                     or type(plan.get("expected_web_terminal")) is not bool
@@ -791,6 +799,10 @@ def main():
                 password, plan["appliance_ssh_host_key"],
             ) as appliance_session:
                 live_reservation = read_private_native(plan, fixture, peer_transport, appliance_session)
+                if dhcp_conflict:
+                    from certificate_dhcp_conflict import require_photon_build
+
+                    evidence["running_package"] = require_photon_build(appliance_session, password)
                 if inspect_active_wheel:
                     from certificate_iso_bootstrap import guest_identity
 
@@ -866,6 +878,22 @@ def main():
                     if inspect_active_wheel and guest_identity(appliance_session, plan, password) != active_identity:
                         raise Refusal("post_ca_deployed_payload_changed")
             evidence.update(success=True, stage="ordinary_ca_rotation_verified")
+            return
+        if dhcp_conflict:
+            from certificate_dhcp_conflict import exercise
+
+            evidence["stage"] = "dhcp_conflict"
+            mutation_started = True
+            # The exercise publishes its own Apply ledger. A failed evidence
+            # gate must never trigger an automatic second Apply here.
+            task_terminal = False
+            evidence["dhcp_conflict"] = exercise(
+                plan, fixture, peer_transport, client, fields, before, password,
+                original_dns, Path(args.evidence), evidence["running_package"],
+            )
+            task_terminal = True
+            mutation_started = False
+            evidence.update(success=True, stage="dhcp_conflict_and_original_restored")
             return
         changed = dict(fields)
         clients = [client]

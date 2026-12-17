@@ -919,6 +919,41 @@ original address. Record the actual restored fingerprint, including any change f
 Recheck that the DHCP candidate remains retired after this restoration.
 The expected certificate rejection and the successful restoration are distinct acceptance observations.
 
+## Verify DHCP conflict recovery and exhausted-pool rollback
+
+Use a fresh trusted-host appliance and private peer for each case. Select one dedicated IPv4 management interface
+named eth0. Admit the original ISO, installed runtime, peer, private LAN, and public CA through the
+preceding procedure. On the disposable appliance, disable **Enable automatic IPv4 link-local fallback** and apply
+that setting before producing the proof plan. Keep **Check for duplicate IP addresses** enabled. The clean static
+baseline gives the rollback case a known address and certificate, while disabling IPv4LL prevents a link-local address
+from satisfying DHCP readiness.
+
+Select one scenario in the receipt-bound plan.
+
+- **dhcp-conflict-replacement** uses the peer's original reservation as the occupied address and the admitted
+  static candidate address as the replacement lease. The appliance must complete Network Apply and serve
+  trusted HTTPS from that replacement DHCP lease.
+- **dhcp-conflict-exhausted** uses the same occupied-address rule with no replacement lease. The appliance must
+  fail at candidate readiness, roll back, and serve its original trusted HTTPS identity.
+
+Set the expected DHCP address to the immutable peer reservation in both plans. The appliance's static baseline,
+the peer address, the occupied address, and the candidate must all differ. Run the reviewed handoff inspector in
+inspection mode first. It identifies the exact running networkd build before the fixture can change the peer.
+Execute only after the plans and original baseline evidence are pinned.
+
+During execution the fixture temporarily stops the peer's original dnsmasq service. It claims the occupied address
+on the private adapter and starts a bounded DHCP server restricted to the enrolled appliance MAC. The fixture emits
+a replacement only after the client declines the occupied lease. It records an Ethernet capture with the occupied
+OFFER/ACK, the peer's ARP reply, the client DHCPDECLINE, and the restarted discovery. The replacement case also
+requires a second OFFER/ACK with a different address and native proof that the replacement lease is active.
+The exhausted case requires trusted management HTTPS at the old address after the readiness failure. Both cases
+restore the original peer service and appliance baseline. Preserve each capture, exact Apply task identity, and
+original restoration evidence under the task-owned evidence root.
+
+Use only this procedure on the dedicated two-member test LAN. The fixture does not qualify a different address,
+a synthetic capture, a server that avoids the occupied address, or a task with unknown Apply or peer restoration
+outcome. If a refusal occurs, preserve the original receipts and captures for reconciliation before another Apply.
+
 ## Verify retired addresses natively
 
 For each retirement check, retain time-stamped guest and private-peer observations under the same task-owned segment
