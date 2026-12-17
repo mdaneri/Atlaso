@@ -1,5 +1,5 @@
 {
   "key_id": "atlaso-release-2026-01",
   "schema_version": 1,
-  "signature": "cDafBkPtpO4FPV6hQoy6rt6DntoOG3FZNnuyXjQ0O8pSh3bZIMSVjKoSw4EBHguyNcWAj2ubPhPjLZvMjvnLDw=="
+  "signature": "lhBsDZ4AX7fMspOr7F5S2E2SqiHPZIkQn3VN+L1LHSdWmJ2RUwbwFV5hKBQTl/WyVa3Re0ojXL8tonAWuVvSDA=="
 }

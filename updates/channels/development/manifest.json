@@ -1,10 +1,10 @@
 {
   "channel": "development",
-  "git_commit": "dbda1f9027556156f58c5621da6c6bb3674746e5",
-  "issued_at": "2026-12-17T04:23:35Z",
+  "git_commit": "0b257a49803b18794bb6b17130de7cbf69dec97d",
+  "issued_at": "2026-12-17T17:50:33Z",
   "kind": "atlaso-channel",
-  "release_manifest_url": "https://github.com/mdaneri/Atlaso/releases/download/v0.9.569/release-manifest.json",
+  "release_manifest_url": "https://github.com/mdaneri/Atlaso/releases/download/v0.9.570/release-manifest.json",
   "schema_version": 2,
   "signing_key_id": "atlaso-release-2026-01",
-  "version": "0.9.569"
+  "version": "0.9.570"
 }
