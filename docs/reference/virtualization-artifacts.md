@@ -335,6 +335,8 @@ production appliance networks for the OVF import. The build guest uses DHCP for 
 list to the Packer template, including templates from earlier signed releases.
 Packer has a three-hour deadline. The four-hour Actions job also covers setup, native VMware boot validation,
 and artifact export and upload.
+The staged release source stays inside the runner-private build directory. Git archive permissions remain intact
+through staging so the guest bootstrap administrator can read the PowerCLI verification script and module lock.
 
 1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
    `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.
