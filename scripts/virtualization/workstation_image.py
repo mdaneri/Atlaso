@@ -7,6 +7,7 @@ import base64
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import stat
@@ -35,6 +36,16 @@ BUILDER_ROOT = Path("/srv/atlaso-build")
 GIB = 1024**3
 TOOL_ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE_PATH = "image/vmware-workstation/atlaso-photon.pkr.hcl"
+_PROVISIONER_COMMAND_PREFIX = "printf '%s' '${local.ssh_password_stdin_base64}' | base64 -d | sudo -S -E "
+_PROVISIONER_SCRIPT = '    script          = "${var.source_root}/image/common/scripts/provision-atlaso.sh"'
+# Bash errtrace inherits the trap into functions. Report only numbers and only
+# while the original, admitted guest script is on the call stack.
+# Keep the trap action on one line so its own line breaks cannot offset LINENO.
+_GUEST_FAILURE_PROBE = (
+    r"""trap '_atlaso_probe_status=$?; if [ "${BASH_SOURCE[0]:-}" = "$0" ]; then """
+    r"""printf "ATLASO_GUEST_FAILURE line=%d exit=%d\n" "$LINENO" "$_atlaso_probe_status" >&2; fi' ERR"""
+    '\n. "$0"\n'
+)
 
 
 class WorkstationBuildError(RuntimeError):
@@ -361,13 +372,36 @@ def _write_provenance(vmx: Path, software: dict, snapshot: dict, run_id: int) ->
         "vmx": {"name": vmx.name, "bytes": vmx.stat().st_size, "sha256": _hash(vmx, "sha256")},
         "payload_disks": json.loads(layout),
     })
+def _provisioner_diagnostic_template(template: str) -> str | None:
+    """Add a line-only probe to the known shell provisioner invocation in a temporary template.
+
+    Args:
+        template: Source text of the verified release Packer template.
+
+    Returns:
+        A build-local template with the original guest script and a failing-line probe,
+        or None when the guest provisioner invocation is unrecognized.
+    """
+    if template.count(_PROVISIONER_SCRIPT) != 1:
+        return None
+    for invocation in ("env {{ .Vars }} {{ .Path }}", "sh -c '{{ .Vars }} {{ .Path }}'"):
+        old_command = json.dumps(_PROVISIONER_COMMAND_PREFIX + invocation)
+        original = f"    execute_command = {old_command}\n{_PROVISIONER_SCRIPT}"
+        if template.count(original) == 1:
+            probe = shlex.quote(_GUEST_FAILURE_PROBE).replace("${", "$${")
+            command = f"env {{{{ .Vars }}}} /bin/bash --posix -E -c {probe} {{{{ .Path }}}}"
+            new_command = json.dumps(_PROVISIONER_COMMAND_PREFIX + command)
+            return template.replace(original, f"    execute_command = {new_command}\n{_PROVISIONER_SCRIPT}", 1)
+    return None
+
+
 def build(state: Path, run_id: int, *, powercli_diagnostics: bool = False) -> Path:
     """Build a fresh, powered-off Workstation template from an admitted signed release.
 
     Args:
         state: Invocation-owned build state with the admitted release.
         run_id: Originating GitHub run ID.
-        powercli_diagnostics: Report approved PowerCLI failure fields from guest output.
+        powercli_diagnostics: Report approved PowerCLI and guest provisioning failure fields.
     """
     state = _private_directory(state)
     if run_id <= 0 or shutil.disk_usage(state).free < 140 * GIB:
@@ -439,7 +473,18 @@ def build(state: Path, run_id: int, *, powercli_diagnostics: bool = False) -> Pa
             "TMPDIR": str(private / "tmp"),
             "CHECKPOINT_DISABLE": "1",
         })
-        template = str(state / "source" / TEMPLATE_PATH)
+        release_template = source / TEMPLATE_PATH
+        template = str(release_template)
+        if powercli_diagnostics:
+            probe_template = _provisioner_diagnostic_template(release_template.read_text(encoding="utf-8"))
+            if probe_template is None:
+                print("Guest failure line diagnostics are unavailable for this release template.", flush=True)
+            else:
+                diagnostic_template = private / "diagnostic.pkr.hcl"
+                with diagnostic_template.open("x", encoding="utf-8") as output:
+                    output.write(probe_template)
+                template = str(diagnostic_template)
+                print("Guest failure line diagnostics are active.", flush=True)
         _run(["packer", "init", template], "Initialize the pinned VMware plugin", 180, cwd=private, env=settings)
         _run(
             [sys.executable, "-B", str(TOOL_ROOT / "scripts/check_packer_plugins.py"), "--packer", "packer", template],

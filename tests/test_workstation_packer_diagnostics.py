@@ -1,12 +1,20 @@
 """Check that Workstation build diagnostics expose only approved fields."""
 
+import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
+from scripts.virtualization.workstation_image import (
+    _GUEST_FAILURE_PROBE,
+    _provisioner_diagnostic_template,
+)
 from scripts.virtualization.workstation_packer_diagnostics import (
     PackerDiagnostics,
     read_packer_progress,
@@ -131,6 +139,75 @@ def test_opt_in_reports_bounded_tdnf_failure_after_powercli(capsys):
         "Packer: TDNF error code: 1200.",
         "Packer: A guest provisioning script returned an error.",
     ]
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_diagnostic_template_only_changes_main_guest_provisioner(legacy):
+    """Use the original signed guest script with the diagnostic launcher.
+
+    Args:
+        legacy: Whether the fixture uses the older nested shell launcher.
+    """
+    template = Path("image/vmware-workstation/atlaso-photon.pkr.hcl").read_text(encoding="utf-8")
+    if legacy:
+        template = template.replace("env {{ .Vars }} {{ .Path }}", "sh -c '{{ .Vars }} {{ .Path }}'")
+    modified = _provisioner_diagnostic_template(template)
+    assert modified is not None
+    differences = [
+        (old, new)
+        for old, new in zip(template.splitlines(), modified.splitlines(), strict=True)
+        if old != new
+    ]
+    assert len(differences) == 1
+    old, new = differences[0]
+    assert old.lstrip().startswith("execute_command = ")
+    command = json.loads(new.split(" = ", 1)[1])
+    launcher = shlex.split(command[command.index("/bin/bash"):])
+    assert launcher[:4] == ["/bin/bash", "--posix", "-E", "-c"]
+    assert "$${BASH_SOURCE" in launcher[4]
+    assert launcher[4].replace("$${", "${") == _GUEST_FAILURE_PROBE
+    assert command.endswith(" {{ .Path }}")
+
+
+def test_guest_failure_probe_reports_only_source_line_and_status(tmp_path):
+    """Report the actual failing line of the original sourced script.
+
+    Args:
+        tmp_path: Temporary directory containing the original guest script fixture.
+    """
+    bash = shutil.which("bash")
+    if os.name == "nt":
+        bash = str(Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Git/bin/bash.exe")
+    if not bash or not Path(bash).is_file():
+        pytest.skip("A local Bash is required to run the diagnostic fixture")
+
+    guest = tmp_path / "provision-atlaso.sh"
+    guest.write_text("set -eu\ninner() {\n  return 23\n}\nfixture_secret='not-logged'\ninner\n",
+                     encoding="utf-8", newline="\n")
+    result = subprocess.run(
+        [bash, "--posix", "-E", "-c", _GUEST_FAILURE_PROBE, guest.as_posix()],
+        capture_output=True,
+        check=False,
+        text=True,
+        timeout=10,
+    )
+    assert result.returncode == 23
+    assert result.stderr == "ATLASO_GUEST_FAILURE line=6 exit=23\n"
+    assert not result.stdout
+
+
+def test_guest_failure_line_requires_numeric_fields(capsys):
+    """Discard any additional fields from a guest failure record.
+
+    Args:
+        capsys: Pytest fixture for inspecting emitted diagnostic labels.
+    """
+    log = PackerDiagnostics(frozenset({b"VCF.PowerCLI 9.1.2.25952617"}))
+    log.feed(
+        b"1710000001,,ui,message,==> photon: ATLASO_GUEST_FAILURE line=918 exit=1 fixture-secret\n"
+        b"1710000002,,ui,message,==> photon: ATLASO_GUEST_FAILURE line=918 exit=1\n"
+    )
+    assert capsys.readouterr().out == "Packer: Guest provisioner failed at source line 918 (exit 1).\n"
 
 
 @pytest.mark.skipif(os.name != "posix", reason="The Workstation monitor selects on a Linux pipe")
