@@ -26,6 +26,62 @@ Import-Module $modulePath -Force
 Import-Module $smokeIdentityModulePath -Force
 Import-Module $releaseModulePath -Force
 
+$ovfNamespace = 'http://schemas.dmtf.org/ovf/envelope/1'
+$rasdNamespace = 'http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData'
+$exportTokens = $null
+$exportParseErrors = $null
+$exportAst = [System.Management.Automation.Language.Parser]::ParseFile(
+    $ovaExporterPath, [ref]$exportTokens, [ref]$exportParseErrors)
+if ($exportParseErrors) {
+    throw 'The OVF exporter could not be parsed.'
+}
+$exportHelpers = @(
+    'New-OvfAttribute', 'Set-OvfAttribute', 'Add-TextElement', 'Get-NamespacedChildElement',
+    'Set-NamespacedTextElement', 'Remove-NamespacedChildElement', 'Get-RasdValue', 'Set-RasdValue',
+    'Get-NextRasdInstanceId', 'Set-OvfNetwork', 'Ensure-AtlasoOvfNetworks'
+)
+foreach ($helper in $exportHelpers) {
+    $definitions = @($exportAst.FindAll({
+                param($node)
+                $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -ceq $helper
+            }, $false))
+    if ($definitions.Count -ne 1) {
+        throw "Could not find one exporter helper named $helper."
+    }
+    . ([scriptblock]::Create($definitions[0].Extent.Text))
+}
+$expectedRoles = @('Atlaso Management Network', 'Atlaso Services Network')
+$descriptorFixture = Join-Path $RepositoryRoot 'tests/fixtures/virtualization/ovftool-secure-boot-disabled.ovf'
+foreach ($providerNetworkCount in 1, 2, 3) {
+    [xml]$descriptor = Get-Content -LiteralPath $descriptorFixture -Raw
+    $manager = [System.Xml.XmlNamespaceManager]::new($descriptor.NameTable)
+    $manager.AddNamespace('ovf', $ovfNamespace)
+    $manager.AddNamespace('rasd', $rasdNamespace)
+    $networkSection = $descriptor.SelectSingleNode('/ovf:Envelope/ovf:NetworkSection', $manager)
+    $providerNetworks = @($networkSection.SelectNodes('ovf:Network', $manager))
+    [void]$providerNetworks[0].SetAttribute('name', $ovfNamespace, 'Workstation NAT')
+    [void]$providerNetworks[1].SetAttribute('name', $ovfNamespace, 'Workstation host-only')
+    if ($providerNetworkCount -eq 1) {
+        [void]$networkSection.RemoveChild($providerNetworks[1])
+    }
+    if ($providerNetworkCount -eq 3) {
+        $extraNetwork = $providerNetworks[1].CloneNode($true)
+        [void]$extraNetwork.SetAttribute('name', $ovfNamespace, 'Unused provider network')
+        [void]$networkSection.AppendChild($extraNetwork)
+    }
+    $virtualSystem = $descriptor.SelectSingleNode('/ovf:Envelope/ovf:VirtualSystem', $manager)
+    $hardware = $virtualSystem.SelectSingleNode('ovf:VirtualHardwareSection', $manager)
+    $connections = @($hardware.SelectNodes('ovf:Item[rasd:ResourceType="10"]/rasd:Connection', $manager))
+    $connections[0].InnerText = 'Workstation NAT'
+    $connections[1].InnerText = if ($providerNetworkCount -eq 1) { 'Workstation NAT' } else { 'Workstation host-only' }
+    Ensure-AtlasoOvfNetworks -Document $descriptor -VirtualSystem $virtualSystem -HardwareSection $hardware -NamespaceManager $manager
+    $roles = @($networkSection.SelectNodes('ovf:Network', $manager) | ForEach-Object { $_.GetAttribute('name', $ovfNamespace) })
+    $nicRoles = @($hardware.SelectNodes('ovf:Item[rasd:ResourceType="10"]/rasd:Connection', $manager) | ForEach-Object { $_.InnerText })
+    if (($roles -join ',') -cne ($expectedRoles -join ',') -or ($nicRoles -join ',') -cne ($expectedRoles -join ',')) {
+        throw "The OVF did not normalize $providerNetworkCount provider network definitions to the two ordered Atlaso roles."
+    }
+}
+
 $head = [string](& git -C $RepositoryRoot rev-parse HEAD)
 if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') {
     throw 'Could not resolve the current checkout commit for the version contract test.'
