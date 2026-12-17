@@ -66,9 +66,14 @@ def _archive(repository: Path, commit: str, destination: Path) -> None:
     """
     archive_path = destination.parent / "source.tar"
     try:
-        _git(repository, "archive", "--format=tar", f"--output={archive_path}", commit)
-        destination.mkdir()
-        subprocess.run(["tar", "-xf", str(archive_path), "-C", str(destination)], timeout=120, check=True)
+        _git(repository, "-c", "tar.umask=0022", "archive", "--format=tar", f"--output={archive_path}", commit)
+        destination.mkdir(mode=0o700)
+        # Packer transfers these modes to the guest, where the bootstrap administrator reads the PowerCLI files.
+        subprocess.run(
+            ["tar", "--same-permissions", "-xf", str(archive_path), "-C", str(destination)],
+            timeout=120,
+            check=True,
+        )
     finally:
         archive_path.unlink(missing_ok=True)
 
