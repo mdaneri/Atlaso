@@ -1151,15 +1151,16 @@ function Ensure-AtlasoOvfNetworks {
     }
     Set-OvfNetwork -Document $Document -Network $managementNetwork -Name $managementNetworkName -Description 'Management-only network for the Atlaso admin UI and appliance administration.'
 
-    $serviceNetwork = $networks | Where-Object {
-        $name = $_.Attributes.GetNamedItem('name', $ovfNamespace)
-        $name -and $name.Value -eq $serviceNetworkName
-    } | Select-Object -First 1
+    $serviceNetwork = $networks | Select-Object -Skip 1 -First 1
     if (-not $serviceNetwork) {
         $serviceNetwork = $Document.CreateElement('ovf', 'Network', $ovfNamespace)
         [void]$networkSection.AppendChild($serviceNetwork)
     }
     Set-OvfNetwork -Document $Document -Network $serviceNetwork -Name $serviceNetworkName -Description 'Service network for Atlaso-managed DNS, DHCP, CA, depot, PXE, KMS, and other lab services.'
+    # The appliance has only two network roles. Keep their declarations in adapter order.
+    foreach ($unusedNetwork in ($networks | Select-Object -Skip 2)) {
+        [void]$networkSection.RemoveChild($unusedNetwork)
+    }
 
     $networkAdapters = @($HardwareSection.SelectNodes('ovf:Item', $NamespaceManager) | Where-Object { (Get-RasdValue -Item $_ -LocalName 'ResourceType') -eq '10' })
     if ($networkAdapters.Count -eq 0) {
