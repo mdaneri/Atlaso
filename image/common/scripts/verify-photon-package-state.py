@@ -19,9 +19,9 @@ from pathlib import Path
 PACKAGE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._:-]*\Z")
 PHOTON_DEFAULT_DISTROVERPKG = "photon-release"
 INSTALLATION_FILESYSTEM_SHA256 = "7f5bba3e84f6eb50f6e5e311325089bc642549469d83793e0ba5f40d74ec6024"
-# Reviewed 257.13-6.2.ph5 retains the pinned journal policy and directory metadata.
+# Reviewed 257.13-6.3.ph5 retains the pinned journal policy and directory metadata.
 # Its transaction triggers remain subject to full native installation checks.
-INSTALLATION_SYSTEMD_SHA256 = "3a167b0ffd6f92d5228e0aa7124bc762d1ef05e6989730b9e3715f21d986302d"
+INSTALLATION_SYSTEMD_SHA256 = "6b376cf157d8cb983b1f74888d249040524dc116a811291629fd2d8f15de1817"
 INSTALLATION_SYSTEMD_TMPFILES_PATH = Path("/usr/lib/tmpfiles.d/systemd.conf")
 INSTALLATION_SYSTEMD_TMPFILES_SHA256 = "68e4c097e33b30c731a359cb3af86693e5f854c53d3d6bb5ec9eb7d17f04e585"
 INSTALLATION_SYSTEMD_JOURNAL_PATH = Path("/var/log/journal")

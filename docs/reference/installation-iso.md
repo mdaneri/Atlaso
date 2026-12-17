@@ -645,11 +645,14 @@ mode `0644`. Before and after package verification, `/var/log/journal` must be a
 `systemd-journal`, with mode `2755`, exactly as the native tmpfiles rule specifies. Only mode and group discrepancies
 for that directory are reconciled after this proof. Missing entries, owner or digest changes, descendants, other
 verification flags and different policy bytes still fail. Journal contents remain private and are not inspected.
-The current profile admits Photon `systemd-257.13-6.2.ph5` (SHA-256
-`3a167b0ffd6f92d5228e0aa7124bc762d1ef05e6989730b9e3715f21d986302d`). Review of the signed RPMs found
-payload changes from `257.13-6.1.ph5`, with matching file paths, packaged ownership and modes, scriptlets, triggers
+The current profile admits Photon `systemd-257.13-6.3.ph5` (SHA-256
+`6b376cf157d8cb983b1f74888d249040524dc116a811291629fd2d8f15de1817`). Review of the signed RPMs found
+payload changes from `257.13-6.2.ph5`, with matching file paths, packaged ownership and modes, scriptlets, triggers
 and journal policy bytes. The native policy checksum remains
 `68e4c097e33b30c731a359cb3af86693e5f854c53d3d6bb5ec9eb7d17f04e585`.
+The [Photon DHCPv4 backport](https://github.com/vmware/photon/commit/70572dce0839c8292f96a662ef17b7f6a3826b89)
+in this package addresses missing DHCPDECLINE when networkd detects a conflict on a pending lease.
+Track wire and management rollback acceptance in [Atlaso #840](https://github.com/mdaneri/Atlaso/issues/840).
 The [upstream change in `257.13-6.ph5`](https://github.com/vmware/photon/commit/682001eb08d91802bfdda61fcef5b7cc0a89576b)
 introduced transaction file triggers for native service reload/restart and system metadata maintenance. Inspect them
 with `rpm -qp --filetriggers` during review because `rpm --scripts` omits them.
