@@ -63,6 +63,7 @@ _TDNF_FAILURE = re.compile(
     rb"[0-9hms ]{1,24}\((exit status [0-9]{1,3}|reported an error despite exit status 0)\); last TDNF output:"
 )
 _TDNF_ERROR_CODE = re.compile(rb"(?:^|: )Error\(([0-9]{1,5})\)\s*:")
+_GUEST_FAILURE = re.compile(rb"(?:^|: )ATLASO_GUEST_FAILURE line=([1-9][0-9]{0,4}) exit=([1-9][0-9]{0,2})\s*$")
 _POWERCLI_PACKAGE = re.compile(
     rb"(Saving locked PowerCLI module|Loaded locked PowerCLI module|PowerCLI failure inventory:) "
     rb"((?:VCF|VMware)\.[A-Za-z0-9.]+ \d+(?:\.\d+){2,3})\s*$"
@@ -198,6 +199,9 @@ class PackerDiagnostics:
         if self._powercli_modules:
             self._powercli_record(record)
             self._tdnf_record(record)
+            if failure := _GUEST_FAILURE.search(record):
+                self._emit(f"Guest provisioner failed at source line {failure[1].decode('ascii')} "
+                           f"(exit {failure[2].decode('ascii')}).")
 
     def _tdnf_record(self, record: bytes) -> None:
         """Report the signed provisioning script’s bounded package-manager diagnostics.

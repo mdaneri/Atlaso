@@ -359,7 +359,9 @@ If a run fails, retain its exact runner directory and original intent and owners
 A Linux Workstation build reports recognized Packer stages and failure categories in Actions. Enable
 **Capture PowerCLI diagnostics before guest cleanup** at dispatch to report recognized PowerShell operations,
 HTTP status codes, and package identities from the signed release lock. The option also reports the status of the
-following Photon update verification and signed Python package downloads. Raw Packer output is discarded.
+following Photon update verification and signed Python package downloads. For supported release templates,
+a temporary Packer configuration runs the original provisioner with a shell trap that reports a failing
+source line and exit status. Raw Packer output is discarded.
 A retry receives a new run-attempt directory. Windows Release production and the signed stable promotion use the
 [protected release procedure](#protected-release-runners).
 
