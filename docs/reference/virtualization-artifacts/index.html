@@ -5031,11 +5031,12 @@ profile locations and requires the admitted Atlaso bytes with mode <code>0644</c
 When a package update moves the executable between those layouts, provisioning and wheel deployment remove the
 inactive copy only after proving its canonical root-owned directory chain, exact Atlaso bytes, ownership, and mode.
 Unexpected inactive content or a symlink fails closed instead of being removed or followed.</p>
-<p>Virtualization has its own immutable Release namespace. A maintainer's existing Windows workstation creates and smokes
-<code>virtualization-vX.Y.Z-rc.N</code>; a protected GitHub-hosted job signs and publishes it. Manual stable promotion runs that
-exact prerelease OVA on Proxmox and KVM before publishing the unchanged OVA and Hyper-V bytes as
-<code>virtualization-vX.Y.Z</code>. The software/update <code>vX.Y.Z</code> Release is the required source of the embedded wheel and CPython
-3.14 wheelhouse, but never contains virtualization assets.</p>
+<p>The Linux Workstation workflow adds the VMware OVA to the matching Atlaso software release. The
+<code>vX.Y.Z</code> Release also supplies the signed bundle containing the embedded wheel and CPython 3.14 wheelhouse.</p>
+<p>The optional multi-platform workflow has its own immutable Release namespace. A maintainer workstation creates
+and tests <code>virtualization-vX.Y.Z-rc.N</code>. A protected GitHub-hosted job signs and publishes that candidate.
+Manual stable promotion runs the exact prerelease OVA on Proxmox and KVM before publishing the unchanged OVA
+and Hyper-V bytes as <code>virtualization-vX.Y.Z</code>.</p>
 <p>Successful <code>main</code> CI automatically publishes the 90-day <code>atlaso-wheel-vX.Y.Z-&lt;full-sha&gt;</code> Actions artifact with its
 commit/version/digest and CI/publisher identity. The separately protected <strong>Publish appliance release</strong> workflow then
 consumes and records that exact automatic-main wheel handoff, adds the offline CPython 3.14 wheelhouse, signs the
@@ -5129,7 +5130,8 @@ publish the unchanged bytes.</p>
 retain fileless disks when the platform creates them, create only missing data disks, and reject reordered or
 conflicting disks.</p>
 <h2 id="private-vmware-workstation-build-on-linux">Private VMware Workstation build on Linux<a class="headerlink" href="#private-vmware-workstation-build-on-linux" title="Permanent link">&para;</a></h2>
-<p>The private Workstation workflow runs on GitHub Actions and exports a complete VMware OVF package. Install VMware
+<p>The private Workstation workflow runs on GitHub Actions, validates the VMware OVF in Workstation, and publishes a
+standalone OVA to the matching public Atlaso software release. Install VMware
 Workstation, OVF Tool, Packer, and PowerShell on a dedicated Linux x86-64 runner. Register the runner with the
 <code>atlaso-vmware-workstation</code> label in the private build repository. Provide a builder-owned mode-0700
 <code>/srv/atlaso-build</code> with at least 140 GiB free and verify the Workstation NAT and host-only networks. Leave the
@@ -5147,13 +5149,22 @@ The native boot check imports the OVF into a local Workstation VMX using sparse 
    The Environment supplies the concealed <code>ATLASO_VM_ADMIN_PASSWORD</code> and <code>ATLASO_VM_ROOT_PASSWORD</code> variables.
    Set <code>ATLASO_ONEPASSWORD_ENVIRONMENT_ID</code> as a masked secret containing the verified CI selector. Set the environment
    variable <code>ATLASO_WORKSTATION_TOOLS_COMMIT</code> to the reviewed full commit from Atlaso's protected <code>main</code>.</li>
-<li>Install the reviewed <a href="../../../scripts/virtualization/workstation-build.yml">private workflow template</a> under
-   <code>.github/workflows</code> in the build repository. Dispatch <strong>Build VMware OVF</strong> on <code>main</code> with one published
-   Atlaso release tag such as <code>v0.9.549</code>.</li>
-<li>Verify that the run passed signed release admission, headless Packer construction, the canonical descriptor,
-   manifest, and payload validation, and a native VMware import and boot with disconnected NICs. Download the
-   <strong>VMware-OVF</strong> artifact from the run. Keep both payload disks, the descriptor, the manifest, and provenance together.</li>
+<li>Create a separate <code>vmware-publish</code> environment in the private repository and restrict it to <code>main</code>.
+   Give only its GitHub-hosted publication job the <code>ATLASO_OVA_RELEASE_TOKEN</code> secret. Scope the credential to
+   Contents write on <code>mdaneri/Atlaso</code>. Install the reviewed
+   <a href="../../../scripts/virtualization/workstation-build.yml">private workflow template</a> as
+   <code>.github/workflows/build-vmware-ovf.yml</code> in the private repository.</li>
+<li>Dispatch <strong>Build and publish VMware OVA</strong> on <code>main</code> with the exact published software release tag, for
+   example <code>v0.9.572</code>. Verify native VMware import, boot with disconnected NICs, VMware Tools readiness,
+   and the published asset verification. Download <code>atlaso-v0.9.572.ova</code> from the matching
+   <code>mdaneri/Atlaso</code> release. The private actions artifacts also provide the OVF package and OVA staging archive.</li>
 </ol>
+<p>An OVA of 2,000,000,000 bytes or greater fails with <code>OVA_SIZE_LIMIT_EXCEEDED</code>, including the observed archive size.
+The protected job appends only the canonical OVA asset and independently verifies the public SHA-256 and byte length.
+An existing byte-identical asset is reusable. A different asset with the same name, an immutable GitHub Release,
+or a changed tag blocks the upload. The VMware delivery has no Hyper-V, Proxmox, or KVM build or validation job.
+The original Workstation runner checks the release again before freeing this run's template, import, and export
+space. Retain the outer intent, directory identity, and cleanup receipts along with the shared ISO cache.</p>
 <p>The runner keeps the pinned upstream Photon ISO in <code>/srv/atlaso-build/.photon-iso-cache</code> and verifies its SHA-512
 on every use. A cache miss can spend up to 30 minutes fetching the ISO over HTTPS. The runner replaces a corrupt
 cache entry with a verified download and keeps a copy of the rejected file in the run directory. A failed download

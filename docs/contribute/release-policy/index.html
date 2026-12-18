@@ -4484,12 +4484,15 @@ eligible for recovery at its original commit and version. Beginning with <code>v
 automatic prerelease publication under the current workflow. Once maintainers choose to begin the stable release line,
 use <code>python scripts/version.py bump --version 1.0.0</code> in a separate PR. Builds on that line reach <code>development</code>
 as prereleases and require disconnected installation and physical acceptance before stable promotion.</p>
-<p>OVA and Hyper-V images use the separate manual lifecycle documented in the
-<a href="../../reference/virtualization-artifacts/">virtualization artifact guide</a>. A maintainer workstation creates and
-smokes <code>virtualization-vX.Y.Z-rc.N</code>; protected hosted jobs sign it, and the exact bytes may become
-<code>virtualization-vX.Y.Z</code> only after isolated Proxmox and KVM smoke. Never attach virtualization assets to <code>vX.Y.Z</code>,
-advance an appliance-update channel from a virtualization workflow, or give signing material or write-capable tokens
-to a self-hosted runner.</p>
+<p>The VMware Workstation workflow publishes one verified <code>atlaso-vX.Y.Z.ova</code> below 2,000,000,000 bytes to its
+existing Atlaso software release <code>vX.Y.Z</code>. The protected hosted publisher verifies the signed software provenance,
+the OVA contract, and the public release asset digest. It appends the canonical asset once or verifies an identical
+existing asset. The OVA is outside the signed software and ISO inventories and their acceptance fingerprints.
+The Workstation runner only builds and tests VMware images. Its credential scope excludes signing and GitHub release
+writes. It releases its owned run state after independent verification of the public OVA.</p>
+<p>The <a href="../../reference/virtualization-artifacts/#protected-release-runners">optional manual virtualization lifecycle</a>
+continues to publish multi-platform bundles under <code>virtualization-vX.Y.Z</code>. Virtualization workflows have no
+authority to advance an appliance-update channel.</p>
 
 
 
