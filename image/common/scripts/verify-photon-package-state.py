@@ -19,9 +19,9 @@ from pathlib import Path
 PACKAGE_NAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9+._:-]*\Z")
 PHOTON_DEFAULT_DISTROVERPKG = "photon-release"
 INSTALLATION_FILESYSTEM_SHA256 = "7f5bba3e84f6eb50f6e5e311325089bc642549469d83793e0ba5f40d74ec6024"
-# Reviewed 257.13-6.2.ph5 retains the pinned journal policy and directory metadata.
+# Reviewed 257.13-6.3.ph5 retains the pinned journal policy and directory metadata.
 # Its transaction triggers remain subject to full native installation checks.
-INSTALLATION_SYSTEMD_SHA256 = "3a167b0ffd6f92d5228e0aa7124bc762d1ef05e6989730b9e3715f21d986302d"
+INSTALLATION_SYSTEMD_SHA256 = "6b376cf157d8cb983b1f74888d249040524dc116a811291629fd2d8f15de1817"
 INSTALLATION_SYSTEMD_TMPFILES_PATH = Path("/usr/lib/tmpfiles.d/systemd.conf")
 INSTALLATION_SYSTEMD_TMPFILES_SHA256 = "68e4c097e33b30c731a359cb3af86693e5f854c53d3d6bb5ec9eb7d17f04e585"
 INSTALLATION_SYSTEMD_JOURNAL_PATH = Path("/var/log/journal")
@@ -43,10 +43,10 @@ INSTALLATION_OPENLDAP_UNIT_PATH = Path("/usr/lib/systemd/system/slapd.service")
 INSTALLATION_OPENLDAP_UNIT_SHA256 = "203aafa5cb6c16defe0fae0100bc89b9cbf65d666e7d73a9b510f8fb8b94c8cf"
 INSTALLATION_SHIM_SHA256 = "e41e6109d7be89ae83da63ef8021ef9a0e053ecd4fe1f47ae73dd79270d688c7"
 INSTALLATION_GRUB_EFI_SHA256 = "516e63a3c609abecf4a4bf3ef2661d4f1bed26729a612f73e0bfcb530727e91f"
-INSTALLATION_LINUX_SHA256 = "26dc69c46d1daba522fc0ade71bf32eac817c99c7e3ab66bbc296b53a14175f3"
+INSTALLATION_LINUX_SHA256 = "fc9dfd2ff3491633fa18813a1d235fa8027f037c159e849005e0b5e27152fb53"
 INSTALLATION_KMOD_SHA256 = "b7614a76f7a17b832e2158fe90413cf2af719b1d1e9d85bfae7195e4905a7850"
 INSTALLATION_KMOD_BINARY_SHA256 = "ee872a0ddff939b69e87beec32090dc98d1882e9028f4bd5729b9a2b858aaaeb"
-INSTALLATION_MODULE_ROOT = Path("/usr/lib/modules/6.12.119-2.ph5")
+INSTALLATION_MODULE_ROOT = Path("/usr/lib/modules/6.12.122-2.ph5")
 INSTALLATION_MODULE_RUN_ROOT = Path("/run")
 INSTALLATION_KMOD_FILES = (
     ("/usr/bin/kmod", 171272, "954714d5862c7081a266babeac7d5dd859e7b0812224dad9a7b81957bf93c629"),
@@ -55,9 +55,9 @@ INSTALLATION_KMOD_FILES = (
 # Canonical original RPM header records across the complete admitted closure.
 # Directory sizes normalize to zero; filesystem allocation sizes are not inputs.
 INSTALLATION_MODULE_INPUT_COUNT = 1236
-INSTALLATION_MODULE_INPUT_BYTES = 38022516
-INSTALLATION_MODULE_INPUT_SHA256 = "905a2cade3bba1bd025b119aa4bca24fd886426aa2e91fdd6c827fe77d1f60df"
-INSTALLATION_MODULE_NAMESPACE_SHA256 = "5bf00661b6e2570202f509451122bab911ad4aa36acf90328dc562242914426f"
+INSTALLATION_MODULE_INPUT_BYTES = 38103368
+INSTALLATION_MODULE_INPUT_SHA256 = "0daec5a404124b91d0c5f4fa87a7274740118fa3d6cb7a9da3dfb76497b0d0d3"
+INSTALLATION_MODULE_NAMESPACE_SHA256 = "03dc49d46efc7c827570be92ade86315a8ea3a689a41d0329d5604e3364e953c"
 INSTALLATION_MODULE_GENERATED = frozenset({
     "modules.dep", "modules.dep.bin", "modules.alias", "modules.alias.bin",
     "modules.softdep", "modules.weakdep", "modules.symbols", "modules.symbols.bin",
@@ -68,7 +68,7 @@ _INSTALLATION_STABLE_FIELDS = (
     "st_size", "st_mtime_ns", "st_ctime_ns",
 )
 INSTALLATION_MODULE_GENERATED_PATHS = frozenset(
-    "/lib/modules/6.12.119-2.ph5/" + name for name in INSTALLATION_MODULE_GENERATED
+    "/lib/modules/6.12.122-2.ph5/" + name for name in INSTALLATION_MODULE_GENERATED
 )
 INSTALLATION_LAYOUT_HELPER_PATH = Path(__file__).resolve().parents[3] / "scripts/installation/layout.py"
 INSTALLATION_LAYOUT_HELPER_SHA256 = "1feb571697f3a1e592e3839bc303cd4c20cd8d40f7acd4e3d7df93449de99608"
