@@ -17,6 +17,8 @@ from pathlib import Path
 INTERFACE = "eth1"
 COOKIE = b"\x63\x82\x53\x63"
 ZERO = b"\0" * 4
+ETHERNET_BROADCAST = b"\xff" * 6
+IPV4_BROADCAST = "255.255.255.255"
 DISCOVER, OFFER, REQUEST, DECLINE, ACK, RELEASE = 1, 2, 3, 4, 5, 7
 MAX_CAPTURE_BYTES = 60 * 1024
 RFC1918 = tuple(map(ipaddress.IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")))
@@ -33,6 +35,11 @@ class Plan:
 
     @classmethod
     def parse(cls, args: argparse.Namespace) -> Plan:
+        """Validate the test subnet, addresses, and Ethernet identities.
+
+        Args:
+            args: Command-line options for the admitted peer and appliance.
+        """
         peer = ipaddress.IPv4Interface(args.peer_cidr)
         baseline = ipaddress.IPv4Address(args.baseline)
         occupied = ipaddress.IPv4Address(args.occupied)
@@ -78,7 +85,13 @@ class Message:
 
 
 def decode_message(data: bytes, mac: bytes, *, request: bool) -> Message | None:
-    """Read DHCP options for the enrolled client and reject relayed packets."""
+    """Read DHCP options for the enrolled client and reject relayed packets.
+
+    Args:
+        data: UDP payload containing the BOOTP header and DHCP options.
+        mac: Admitted client Ethernet MAC.
+        request: Whether a client request is expected.
+    """
     if (
         len(data) < 241 or data[:4] != bytes((1 if request else 2, 1, 6, 0))
         or data[24:28] != ZERO or data[28:34] != mac or data[236:240] != COOKIE
@@ -105,7 +118,14 @@ def decode_message(data: bytes, mac: bytes, *, request: bool) -> Message | None:
 
 
 def response(message: Message, plan: Plan, kind: int, address: ipaddress.IPv4Address) -> bytes:
-    """Return the controlled lease without advertising a gateway or DNS server."""
+    """Return the controlled lease without advertising a gateway or DNS server.
+
+    Args:
+        message: Client message supplying the transaction and broadcast flags.
+        plan: Admitted peer, client, and lease addresses.
+        kind: DHCP response type.
+        address: IPv4 address being offered or acknowledged.
+    """
     header = bytearray(236)
     header[:3] = b"\x02\x01\x06"
     header[4:8] = message.xid
@@ -124,12 +144,22 @@ class LeaseSequence:
     """Offer the occupied address once per discovery until the client declines it."""
 
     def __init__(self, plan: Plan) -> None:
+        """Start with the occupied lease available.
+
+        Args:
+            plan: Admitted fixture plan for either pool outcome.
+        """
         self.plan = plan
         self.address: ipaddress.IPv4Address | None = plan.occupied
         self.offered_xid: bytes | None = None
         self.acknowledged = False
 
     def receive(self, message: Message) -> bytes | None:
+        """Advance the lease sequence on an enrolled client message.
+
+        Args:
+            message: Validated DHCP request from the fixture client.
+        """
         address = self.address
         if address is None:
             return None
@@ -152,7 +182,12 @@ class LeaseSequence:
 
 
 def wire_message(frame: bytes, plan: Plan) -> Message | None:
-    """Read only direct DHCP datagrams between the admitted peer and client."""
+    """Read only direct DHCP datagrams between the admitted peer and client.
+
+    Args:
+        frame: Ethernet frame observed on the fixture interface.
+        plan: Admitted MAC addresses and private peer subnet.
+    """
     if len(frame) < 42 or frame[12:14] != b"\x08\x00" or frame[14] != 0x45 or frame[23] != 17:
         return None
     ports = struct.unpack_from("!HHHH", frame, 34)
@@ -160,13 +195,22 @@ def wire_message(frame: bytes, plan: Plan) -> Message | None:
     fragment = int.from_bytes(frame[20:22], "big")
     if fragment & 0x3FFF or ports[2] != total - 20 or total + 14 > len(frame):
         return None
-    request = ports[:2] == (68, 67) and frame[6:12] == plan.client_mac
+    request = (
+        ports[:2] == (68, 67) and frame[6:12] == plan.client_mac
+        and frame[:6] in (plan.peer_mac, ETHERNET_BROADCAST)
+        and frame[30:34] in (plan.peer.ip.packed, plan.peer.network.broadcast_address.packed, b"\xff" * 4)
+    )
     reply = ports[:2] == (67, 68) and frame[6:12] == plan.peer_mac and frame[26:30] == plan.peer.ip.packed
     return decode_message(frame[42:14 + total], plan.client_mac, request=request) if request or reply else None
 
 
 def wire_arp_claim(frame: bytes, plan: Plan) -> bool:
-    """Match the peer's ARP reply for the occupied address to the appliance."""
+    """Match the peer's ARP reply for the occupied address to the appliance.
+
+    Args:
+        frame: Ethernet frame observed on the fixture interface.
+        plan: Admitted peer and client identities and the occupied IPv4 address.
+    """
     return (
         len(frame) >= 42 and frame[:6] == plan.client_mac and frame[6:12] == plan.peer_mac
         and frame[12:22] == b"\x08\x06\0\x01\x08\0\x06\x04\0\x02"
@@ -176,7 +220,12 @@ def wire_arp_claim(frame: bytes, plan: Plan) -> bool:
 
 
 def verify_capture(path: Path, plan: Plan) -> dict[str, object]:
-    """Require wire OFFER/ACK and DECLINE before the expected pool outcome."""
+    """Require wire OFFER/ACK and DECLINE before the expected pool outcome.
+
+    Args:
+        path: Bounded Ethernet capture produced by the private peer.
+        plan: Expected addresses and pool outcome.
+    """
     with path.open("rb") as stream:
         raw = stream.read(MAX_CAPTURE_BYTES + 1)
     header = struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 1518, 1)
@@ -243,7 +292,11 @@ def verify_capture(path: Path, plan: Plan) -> dict[str, object]:
 
 
 def check_peer(plan: Plan) -> None:
-    """Require the original isolated peer adapter and its occupied /32 alias."""
+    """Require the original isolated peer adapter and its occupied /32 alias.
+
+    Args:
+        plan: Admitted peer interface, assigned subnet, and occupied address.
+    """
     for name in ("ipv4/ip_forward", "ipv6/conf/all/forwarding"):
         if Path("/proc/sys/net", name).read_text().strip() != "0":
             raise ValueError("peer has IP forwarding enabled")
@@ -259,7 +312,14 @@ def check_peer(plan: Plan) -> None:
 
 
 def serve(plan: Plan, capture: Path, ready: Path, seconds: int) -> None:
-    """Open the dedicated peer's bounded DHCP and Ethernet capture sockets."""
+    """Serve and capture the enrolled client's DHCP exchange on the private link.
+
+    Args:
+        plan: Admitted peer, client, and lease sequence.
+        capture: New output path for the Ethernet capture.
+        ready: New marker path signaling that both sockets are active.
+        seconds: Maximum capture and server lifetime.
+    """
     check_peer(plan)
     leases = LeaseSequence(plan)
     with (
@@ -270,30 +330,32 @@ def serve(plan: Plan, capture: Path, ready: Path, seconds: int) -> None:
     ):
         dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, INTERFACE.encode() + b"\0")
         dhcp.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        dhcp.bind(("0.0.0.0", 67))
+        # Receive broadcasts through the interface-bound packet socket. The UDP
+        # socket only sends replies from the admitted peer address.
+        dhcp.bind((str(plan.peer.ip), 67))
         wire.bind((INTERFACE, 3))
         output.write(struct.pack("<IHHIIII", 0xA1B2C3D4, 2, 4, 0, 0, 1518, 1))
         output.flush()
-        selector.register(dhcp, selectors.EVENT_READ)
         selector.register(wire, selectors.EVENT_READ)
         deadline = time.monotonic() + seconds
         with ready.open("x", encoding="ascii") as marker:
             marker.write("ready\n")
         while time.monotonic() < deadline:
-            for key, _ in selector.select(timeout=max(0, deadline - time.monotonic())):
-                packet = key.fileobj.recv(2048)
-                if key.fileobj is dhcp:
-                    message = decode_message(packet, plan.client_mac, request=True)
-                    reply = leases.receive(message) if message is not None else None
+            for _ in selector.select(timeout=max(0, deadline - time.monotonic())):
+                packet = wire.recv(2048)
+                message = wire_message(packet, plan)
+                if message is None and not wire_arp_claim(packet, plan):
+                    continue
+                if output.tell() + len(packet) + 16 > MAX_CAPTURE_BYTES:
+                    raise ValueError("fixture capture budget exceeded")
+                moment, nanos = divmod(time.time_ns(), 1_000_000_000)
+                output.write(struct.pack("<IIII", moment, nanos // 1000, len(packet), len(packet)))
+                output.write(packet)
+                output.flush()
+                if message is not None and packet[6:12] == plan.client_mac:
+                    reply = leases.receive(message)
                     if reply is not None:
-                        dhcp.sendto(reply, ("255.255.255.255", 68))
-                elif wire_message(packet, plan) is not None or wire_arp_claim(packet, plan):
-                    if output.tell() + len(packet) + 16 > MAX_CAPTURE_BYTES:
-                        raise ValueError("fixture capture budget exceeded")
-                    moment, nanos = divmod(time.time_ns(), 1_000_000_000)
-                    output.write(struct.pack("<IIII", moment, nanos // 1000, len(packet), len(packet)))
-                    output.write(packet)
-                    output.flush()
+                        dhcp.sendto(reply, (IPV4_BROADCAST, 68))
     check_peer(plan)
 
 

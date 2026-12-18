@@ -33,7 +33,12 @@ NETWORKD_SHA256 = "31cae328df75001784a3c14d49373284501d2b28f9b9fff236e4c7b1cdda2
 
 
 def require_photon_build(session, password):
-    """Require the fixed RPM version and the corresponding running networkd executable."""
+    """Require the fixed RPM version and the corresponding running networkd executable.
+
+    Args:
+        session: Pinned SSH session on the admitted appliance.
+        password: Appliance administrator password passed to the bounded sudo read.
+    """
     command = (
         "set -eu; rpm -q --qf '%{VERSION}-%{RELEASE}\\n' systemd; "
         "pid=$(systemctl show -p MainPID --value systemd-networkd.service); "
@@ -46,7 +51,14 @@ def require_photon_build(session, password):
 
 
 def private_peer_capture(peer, args, evidence, apply):
-    """Run one bounded peer process and retrieve the original Ethernet capture."""
+    """Run one bounded peer process and retrieve the original Ethernet capture.
+
+    Args:
+        peer: Pinned SSH transport to the admitted Alpine peer.
+        args: Validated private-interface and DHCP lease plan.
+        evidence: Base output path for the fixture receipts and capture.
+        apply: Callback that submits the appliance change and follows its task.
+    """
     remote = "/run/atlaso-dhcp-conflict-" + uuid.uuid4().hex
     source = Path(__file__).with_name("dhcp_conflict_fixture.py").read_bytes()
     stage = f"umask 077; mkdir {remote}; cat > {remote}/fixture.py; sha256sum {remote}/fixture.py"
@@ -109,7 +121,20 @@ def private_peer_capture(peer, args, evidence, apply):
 
 
 def exercise(plan, fixture, peer, client, fields, before, password, original_dns, evidence_path, measured):
-    """Exercise one pool outcome and restore the exact admitted static baseline."""
+    """Exercise one pool outcome and restore the exact admitted static baseline.
+
+    Args:
+        plan: Receipt-bound handoff scenario and appliance identity.
+        fixture: Original peer fixture and its reserved DHCP address.
+        peer: Pinned peer transport to the private LAN.
+        client: Authenticated management client at the original static address.
+        fields: Original desired management interface settings.
+        before: Original verified TLS identity.
+        password: Appliance administrator password held in memory.
+        original_dns: Original resolver and upstream DNS settings.
+        evidence_path: Base output path for the wire and Apply evidence.
+        measured: Verified running networkd package and executable identity.
+    """
     baseline = plan["peer_transport"]["baseline_address"]
     occupied = fixture["lease_address"]
     replacement = plan["static_candidate_address"] if plan["scenario"] == "dhcp-conflict-replacement" else None
@@ -175,7 +200,7 @@ def exercise(plan, fixture, peer, client, fields, before, password, original_dns
     else:
         if (
             task.get("status") != "failed"
-            or "candidate readiness" not in evidence_values(task, "failing_layer")
+            or "address activation" not in evidence_values(task, "failing_layer")
             or "rolled back" not in evidence_values(task, "management_handoff")
         ):
             raise Refusal("exhausted_pool_rollback_not_proven")

@@ -135,7 +135,7 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
     vmx = directory / "Atlaso-OVF-Smoke.vmx"
     _new_json(state / "smoke-intent.json", {"vmx": str(vmx), "descriptor": str(descriptor)})
     _run(
-        ["ovftool", "--acceptAllEulas", "--diskMode=thin", str(descriptor), str(vmx)],
+        ["ovftool", "--acceptAllEulas", "--targetType=VMX", "--diskMode=monolithicSparse", str(descriptor), str(vmx)],
         "Import the exported OVF in Workstation", 900, cwd=directory,
     )
     if vmx.resolve(strict=True) != vmx or not vmx.is_file():

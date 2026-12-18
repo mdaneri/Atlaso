@@ -934,7 +934,7 @@ Select one scenario in the receipt-bound plan.
   static candidate address as the replacement lease. The appliance must complete Network Apply and serve
   trusted HTTPS from that replacement DHCP lease.
 - **dhcp-conflict-exhausted** uses the same occupied-address rule with no replacement lease. The appliance must
-  fail at candidate readiness, roll back, and serve its original trusted HTTPS identity.
+  fail at address activation, roll back, and serve its original trusted HTTPS identity.
 
 Set the expected DHCP address to the immutable peer reservation in both plans. The appliance's static baseline,
 the peer address, the occupied address, and the candidate must all differ. Run the reviewed handoff inspector in
@@ -946,7 +946,7 @@ on the private adapter and starts a bounded DHCP server restricted to the enroll
 a replacement only after the client declines the occupied lease. It records an Ethernet capture with the occupied
 OFFER/ACK, the peer's ARP reply, the client DHCPDECLINE, and the restarted discovery. The replacement case also
 requires a second OFFER/ACK with a different address and native proof that the replacement lease is active.
-The exhausted case requires trusted management HTTPS at the old address after the readiness failure. Both cases
+The exhausted case requires trusted management HTTPS at the old address after the address activation failure. Both cases
 restore the original peer service and appliance baseline. Preserve each capture, exact Apply task identity, and
 original restoration evidence under the task-owned evidence root.
 
