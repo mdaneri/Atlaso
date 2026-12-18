@@ -480,7 +480,7 @@ def clean_baseline(client):
         raise Refusal("requires_clean_applied_baseline")
 
 
-def restore_original(clients, plan, fields, before, username, password, original_dns):
+def restore_original(clients, plan, fields, before, username, password, original_dns, *, ca_evidence=None):
     """Restore desired state and prove trusted TLS for the original origin, allowing reissuance.
 
     Args:
@@ -490,7 +490,9 @@ def restore_original(clients, plan, fields, before, username, password, original
         before: Original interface values to restore.
         username: Account name for this request.
         password: Credential held in memory for this request.
-        original_dns: Original DNS values to restore."""
+        original_dns: Original DNS values to restore.
+        ca_evidence: Optional journal for the DHCP fixture's address-derived CA Apply.
+    """
     reachable = None
     for candidate in clients:
         try:
@@ -520,6 +522,13 @@ def restore_original(clients, plan, fields, before, username, password, original
     row, _ = original.interface(plan["interface"])
     if saved_fields(row) != fields:
         raise Refusal("restore_desired_mismatch")
+    if ca_evidence is not None:
+        from certificate_ca_rotation import settle_address_ca
+
+        settle_address_ca(original, username, password, ca_evidence)
+        row, _ = original.interface(plan["interface"])
+        if saved_fields(row) != fields:
+            raise Refusal("restore_address_ca_readback_mismatch")
     clean_baseline(original)
     if dns_baseline(original) != original_dns:
         raise Refusal("restore_dns_mismatch")

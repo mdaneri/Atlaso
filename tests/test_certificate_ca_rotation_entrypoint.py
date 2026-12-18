@@ -653,3 +653,61 @@ def test_overlay_payload_is_rechecked_after_ca_task_and_late_change_refuses_succ
     assert evidence["ordinary_ca_rotation"]["task_status"] == "succeeded"
     assert evidence["recovery"] == "preserve_fixture_and_original_inputs_do_not_resubmit"
     assert evidence["success"] is False
+
+
+@pytest.mark.parametrize("other_pending", [False, True])
+def test_address_ca_followup_journals_a_single_normal_apply(tmp_path, monkeypatch, other_pending):
+    """Approve only the address-derived CA change and its existing consumers.
+
+    Args:
+        tmp_path: Test-owned journal directory.
+        monkeypatch: Substitute the normal Apply responses and task observer.
+        other_pending: Introduce an unrelated desired change that blocks submission.
+    """
+    from unittest.mock import Mock
+
+    import certificate_ca_rotation as rotation
+
+    units = [
+        {"id": "ca", "changed": True, "selected": True, "valid": True},
+        {"id": "appliance_settings", "changed": False, "selected": True, "valid": True},
+        {"id": "public_services", "changed": False, "selected": True, "valid": True},
+    ]
+    review = {"initial_apply_required": False, "active_task": None, "pending_count": 1,
+              "requested_units": ["ca"], "plan_token": "synthetic-review", "units": units}
+    if other_pending:
+        review["pending_count"] += 1
+        units.append({"id": "ldap", "changed": True, "selected": True, "valid": True})
+    job = "job_0123456789ab"
+    path = f"/tasks/{job}/status"
+    client = SimpleNamespace(
+        json=Mock(side_effect=[
+            (200, review), (200, review), (202, {"job_id": job, "status_url": path}),
+        ]),
+        request=Mock(return_value=(200, '<input name="csrf" type="hidden" value="synthetic-csrf">')),
+        login=Mock(),
+    )
+    task = {"id": job, "type": "appliance-apply", "status": "succeeded", "_children": [
+        {"component_key": unit["id"], "status": "succeeded"} for unit in units
+    ]}
+    wait = Mock(return_value=(task, client))
+    monkeypatch.setattr(rotation, "wait_task", wait)
+    evidence = tmp_path / "ca.json"
+    if other_pending:
+        with pytest.raises(rotation.Refusal, match="address_ca_followup_requires_only_ca_pending"):
+            rotation.settle_address_ca(client, "admin", _PASSWORD, evidence)
+        assert client.json.call_count == 1
+        assert not evidence.exists()
+        wait.assert_not_called()
+        return
+
+    rotation.settle_address_ca(client, "admin", _PASSWORD, evidence)
+
+    assert client.json.call_count == 3
+    assert client.json.call_args.args == ("/ui/management/appliance-apply", {
+        "csrf": "synthetic-csrf", "reviewed_plan": "synthetic-review", "requested_units": ["ca"],
+        "selected_units": ["ca", "appliance_settings", "public_services"],
+    })
+    assert json.loads(evidence.with_suffix(".submitted.json").read_text())["job_id"] == job
+    assert json.loads(evidence.with_suffix(".terminal.json").read_text())["success"] is True
+    wait.assert_called_once_with([client], path, "admin", _PASSWORD)

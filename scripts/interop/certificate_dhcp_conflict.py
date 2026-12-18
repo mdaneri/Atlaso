@@ -11,6 +11,7 @@ import uuid
 from argparse import Namespace
 from pathlib import Path
 
+from certificate_ca_rotation import settle_address_ca
 from certificate_handoff_native import (
     Client,
     Refusal,
@@ -39,13 +40,15 @@ def require_photon_build(session, password):
         session: Pinned SSH session on the admitted appliance.
         password: Appliance administrator password passed to the bounded sudo read.
     """
-    command = (
-        "set -eu; rpm -q --qf '%{VERSION}-%{RELEASE}\\n' systemd; "
-        "pid=$(systemctl show -p MainPID --value systemd-networkd.service); "
-        "test \"$pid\" -gt 1; sha256sum \"/proc/$pid/exe\""
-    )
-    measured = sudo_read(session, "sh -c " + shlex.quote(command), password).decode("ascii").split()
-    if len(measured) != 3 or measured[:2] != [SYSTEMD_BUILD, NETWORKD_SHA256]:
+    pid_query = "systemctl show -p MainPID --value systemd-networkd.service"
+    pid = session.command(pid_query).decode("ascii").strip()
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", pid) or int(pid) <= 1:
+        raise Refusal("dhcp_conflict_requires_fixed_running_networkd")
+    package = sudo_read(session, "rpm -q --qf '%{VERSION}-%{RELEASE}\\n' systemd", password).decode("ascii").strip()
+    executable = f"/proc/{pid}/exe"
+    measured = sudo_read(session, f"sha256sum {executable}", password).decode("ascii").split()
+    if (package != SYSTEMD_BUILD or measured != [NETWORKD_SHA256, executable]
+            or session.command(pid_query).decode("ascii").strip() != pid):
         raise Refusal("dhcp_conflict_requires_fixed_running_networkd")
     return {"systemd": SYSTEMD_BUILD, "running_networkd_sha256": NETWORKD_SHA256}
 
@@ -177,17 +180,20 @@ def exercise(plan, fixture, peer, client, fields, before, password, original_dns
         candidate = clients[1]
         candidate.login(username, password)
         candidate.json("/openapi.json")
-        clean_baseline(candidate)
         row, _ = candidate.interface(plan["interface"])
         if saved_fields(row) != changed:
             raise Refusal("replacement_desired_interface_mismatch")
+        settle_address_ca(candidate, username, password, evidence_path.with_suffix(".replacement-ca.json"))
+        clean_baseline(candidate)
         with PinnedApplianceSession(
             peer, replacement, plan["appliance_user"], password, plan["appliance_ssh_host_key"]
         ) as session:
             # Require systemd's DHCP lease, independently of HTTPS and the wire ACK.
             links = json.loads(session.command("ip -j -4 addr show dev eth0"))
-            lease_command = 'index=$(cat /sys/class/net/eth0/ifindex); cat "/run/systemd/netif/leases/$index"'
-            lease = set(sudo_read(session, "sh -c " + shlex.quote(lease_command), password).decode("ascii").splitlines())
+            index = session.command("cat /sys/class/net/eth0/ifindex").decode("ascii").strip()
+            if not re.fullmatch(r"[1-9][0-9]{0,9}", index):
+                raise Refusal("replacement_native_dhcp_lease_missing")
+            lease = set(sudo_read(session, f"cat /run/systemd/netif/leases/{index}", password).decode("ascii").splitlines())
             addresses = [
                 item["local"] for link in links for item in link.get("addr_info", [])
             ]
@@ -208,7 +214,10 @@ def exercise(plan, fixture, peer, client, fields, before, password, original_dns
         if client.tls_identity() != before:
             raise Refusal("exhausted_pool_original_tls_identity_changed")
         observed = {"rollback_tls": before}
-    restored = restore_original(clients, plan, fields, before, username, password, original_dns)
+    restored = restore_original(
+        clients, plan, fields, before, username, password, original_dns,
+        ca_evidence=evidence_path.with_suffix(".restored-ca.json"),
+    )
     with PinnedApplianceSession(peer, baseline, plan["appliance_user"], password, plan["appliance_ssh_host_key"]) as session:
         links = json.loads(session.command("ip -j -4 addr show dev eth0"))
         addresses = [item["local"] for link in links for item in link.get("addr_info", [])]

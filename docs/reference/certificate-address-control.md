@@ -947,8 +947,10 @@ a replacement only after the client declines the occupied lease. It records an E
 OFFER/ACK, the peer's ARP reply, the client DHCPDECLINE, and the restarted discovery. The replacement case also
 requires a second OFFER/ACK with a different address and native proof that the replacement lease is active.
 The exhausted case requires trusted management HTTPS at the old address after the address activation failure. Both cases
-restore the original peer service and appliance baseline. Preserve each capture, exact Apply task identity, and
-original restoration evidence under the task-owned evidence root.
+restore the original peer service and appliance baseline. When a successful address change leaves only the Certificate
+Authority pending, the fixture submits that change and its required Appliance Settings and Public Services dependencies
+through normal Apply. It journals the task before verifying a clean baseline. Preserve each capture, exact Apply task
+identity, and original restoration evidence under the task-owned evidence root.
 
 Use only this procedure on the dedicated two-member test LAN. The fixture does not qualify a different address,
 a synthetic capture, a server that avoids the occupied address, or a task with unknown Apply or peer restoration
