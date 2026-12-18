@@ -557,6 +557,7 @@ def test_linux_ovf_smoke_binds_power_on_vmx_rewrite(tmp_path: Path, monkeypatch:
             cwd: Exact synthetic import directory.
         """
         if args[0] == "ovftool":
+            assert args[1:-2] == ["--acceptAllEulas", "--targetType=VMX", "--diskMode=monolithicSparse"]
             vmx = Path(args[-1])
             (cwd / "original.vmdk").touch()
             (cwd / "other.vmdk").touch()

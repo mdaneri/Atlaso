@@ -338,6 +338,7 @@ and artifact export and upload.
 The staged release source stays inside the runner-private build directory. Git archive permissions remain intact
 through staging so the guest bootstrap administrator can read the PowerCLI verification script and module lock.
 The exporter normalizes Workstation network definitions to Atlaso Management Network followed by Atlaso Services Network.
+The native boot check imports the OVF into a local Workstation VMX using sparse VMDKs.
 
 1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
    `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.
