@@ -20,6 +20,7 @@ MANIFEST_PATTERN = re.compile(r"^SHA256\(([^/\\]+)\)= ([0-9a-f]{64})$")
 VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
 COMMIT_PATTERN = re.compile(r"^[0-9a-f]{40}$")
 MAXIMUM_GITHUB_ASSET_BYTES = 2_147_483_647
+OVA_RELEASE_LIMIT_BYTES = 2_000_000_000
 EXPECTED_MACHINE = {
     "firmware": "uefi",
     "secure_boot": False,
@@ -46,6 +47,25 @@ SECURE_BOOT_CONFIG_KEYS = (
 
 class OvaValidationError(ValueError):
     """Report one bounded canonical OVA contract failure."""
+
+
+class OvaSizeLimitError(OvaValidationError):
+    """Report an OVA that meets or exceeds the release size limit."""
+
+
+def require_ova_release_size(size: int) -> None:
+    """Require a nonempty VMware release OVA below two decimal gigabytes.
+
+    Args:
+        size: Actual or predicted OVA archive length in bytes.
+    """
+    if size >= OVA_RELEASE_LIMIT_BYTES:
+        raise OvaSizeLimitError(
+            f"OVA_SIZE_LIMIT_EXCEEDED: archive is {size} bytes; limit is strictly below "
+            f"{OVA_RELEASE_LIMIT_BYTES} bytes."
+        )
+    if size <= 0:
+        raise OvaValidationError("OVA archive is empty.")
 
 
 def _sha256(path: Path) -> str:
@@ -404,8 +424,7 @@ def validate_ova(ova_path: Path, *, extraction_directory: Path) -> dict[str, Any
 
     if ova_path.is_symlink() or not ova_path.is_file():
         raise OvaValidationError("OVA source must be an existing ordinary file, not a symlink.")
-    if ova_path.stat().st_size <= 0 or ova_path.stat().st_size >= MAXIMUM_GITHUB_ASSET_BYTES:
-        raise OvaValidationError("OVA source is empty or exceeds the GitHub asset limit.")
+    require_ova_release_size(ova_path.stat().st_size)
     ova_path = ova_path.resolve(strict=True)
     names = _extract_members(ova_path, extraction_directory)
     return _validate_extracted(ova_path, extraction_directory, names)

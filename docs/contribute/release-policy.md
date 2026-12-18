@@ -114,9 +114,13 @@ automatic prerelease publication under the current workflow. Once maintainers ch
 use `python scripts/version.py bump --version 1.0.0` in a separate PR. Builds on that line reach `development`
 as prereleases and require disconnected installation and physical acceptance before stable promotion.
 
-OVA and Hyper-V images use the separate manual lifecycle documented in the
-[virtualization artifact guide](../reference/virtualization-artifacts.md). A maintainer workstation creates and
-smokes `virtualization-vX.Y.Z-rc.N`; protected hosted jobs sign it, and the exact bytes may become
-`virtualization-vX.Y.Z` only after isolated Proxmox and KVM smoke. Never attach virtualization assets to `vX.Y.Z`,
-advance an appliance-update channel from a virtualization workflow, or give signing material or write-capable tokens
-to a self-hosted runner.
+The VMware Workstation workflow publishes one verified `atlaso-vX.Y.Z.ova` below 2,000,000,000 bytes to its
+existing Atlaso software release `vX.Y.Z`. The protected hosted publisher verifies the signed software provenance,
+the OVA contract, and the public release asset digest. It appends the canonical asset once or verifies an identical
+existing asset. The OVA is outside the signed software and ISO inventories and their acceptance fingerprints.
+The Workstation runner only builds and tests VMware images. Its credential scope excludes signing and GitHub release
+writes. It releases its owned run state after independent verification of the public OVA.
+
+The [optional manual virtualization lifecycle](../reference/virtualization-artifacts.md#protected-release-runners)
+continues to publish multi-platform bundles under `virtualization-vX.Y.Z`. Virtualization workflows have no
+authority to advance an appliance-update channel.

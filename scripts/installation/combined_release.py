@@ -16,6 +16,7 @@ from scripts.installation.manifest import KEY_ID, digest
 from scripts.prepare_virtualization_source import prepare
 from scripts.publish_release import run
 from scripts.verify_installation_iso import verify_release
+from scripts.virtualization.validate_ova import require_ova_release_size
 
 FIRST_INSTALLATION_VERSION = (0, 9, 506)
 FIRST_PRERELEASE_VERSION = (0, 9, 517)
@@ -167,7 +168,7 @@ def get_release(repo: str, tag: str) -> dict | None:
 
 
 def asset_records(release: dict, tag: str) -> dict:
-    """Admit safe, unique GitHub asset names and their uploaded digests.
+    """Admit signed installer and software asset records.
 
     Args:
         release: GitHub's metadata for the selected release.
@@ -178,11 +179,21 @@ def asset_records(release: dict, tag: str) -> dict:
         rf"atlaso-installation-{re.escape(tag[1:])}-x86_64\.iso(?:\.part[0-9]{{4}})?"
     )
     records = {}
+    ova_name = f"atlaso-{tag}.ova"
+    seen = set()
     for asset in release["assets"]:
         name = asset["name"]
+        if name in seen:
+            raise ValueError("release contains a duplicate asset name")
+        seen.add(name)
+        if name == ova_name and release["draft"] is False:
+            # The separately verified VMware asset never enters the ISO/source fingerprint.
+            require_ova_release_size(asset["size"])
+            if asset["state"] != "uploaded" or not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""):
+                raise ValueError("release contains an incomplete VMware OVA")
+            continue
         if (
             (name not in allowed and not iso_pattern.fullmatch(name))
-            or name in records
             or asset["state"] != "uploaded"
             or not 0 < asset["size"] < 2 * 1024**3
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "")
@@ -264,7 +275,8 @@ def download_and_verify(
         raise ValueError("insufficient free space to verify the complete release")
     directory.mkdir()
     scratch.mkdir()
-    run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(directory)])
+    patterns = [argument for name in sorted(records) for argument in ("--pattern", name)]
+    run(["gh", "release", "download", tag, "--repo", repo, "--dir", str(directory), *patterns])
     require_remote_bytes(records, directory)
     iso = release_assets(
         directory, scratch, tag, commit, legacy=legacy, selected_wheel=wheel
