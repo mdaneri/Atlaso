@@ -218,12 +218,13 @@ When a package update moves the executable between those layouts, provisioning a
 inactive copy only after proving its canonical root-owned directory chain, exact Atlaso bytes, ownership, and mode.
 Unexpected inactive content or a symlink fails closed instead of being removed or followed.
 
-The Linux Workstation workflow adds the VMware OVA to the matching Atlaso software release. The optional
-multi-platform workflow has its own immutable Release namespace. A maintainer's existing Windows workstation creates and smokes
-`virtualization-vX.Y.Z-rc.N`; a protected GitHub-hosted job signs and publishes it. Manual stable promotion runs that
-exact prerelease OVA on Proxmox and KVM before publishing the unchanged OVA and Hyper-V bytes as
-`virtualization-vX.Y.Z`. The software/update `vX.Y.Z` Release is the required source of the embedded wheel and CPython
-3.14 wheelhouse, but never contains virtualization assets.
+The Linux Workstation workflow adds the VMware OVA to the matching Atlaso software release. The
+`vX.Y.Z` Release also supplies the signed bundle containing the embedded wheel and CPython 3.14 wheelhouse.
+
+The optional multi-platform workflow has its own immutable Release namespace. A maintainer workstation creates
+and tests `virtualization-vX.Y.Z-rc.N`. A protected GitHub-hosted job signs and publishes that candidate.
+Manual stable promotion runs the exact prerelease OVA on Proxmox and KVM before publishing the unchanged OVA
+and Hyper-V bytes as `virtualization-vX.Y.Z`.
 
 Successful `main` CI automatically publishes the 90-day `atlaso-wheel-vX.Y.Z-<full-sha>` Actions artifact with its
 commit/version/digest and CI/publisher identity. The separately protected **Publish appliance release** workflow then
