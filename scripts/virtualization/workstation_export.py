@@ -9,6 +9,7 @@ import re
 import stat
 import subprocess
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from scripts.virtualization.validate_ova import validate_ovf_package
@@ -23,6 +24,12 @@ from scripts.virtualization.workstation_image import (
 )
 from scripts.virtualization.workstation_release import RELEASE_TAG
 
+SMOKE_LOG_WINDOW = 256 * 1024
+TOOLS_HALT_REQUEST = b"Tools: sending 'OS_Halt' (state = 1) state change request"
+TOOLS_HALT_ACK = b"Tools: State change '1' progress: last event 0, event 1, success 1."
+RECENT_TOOLS_HEARTBEAT = re.compile(
+    rb"Tools: \[RunningStatus\] Last heartbeat value [1-9][0-9]* \(last received (?:[0-9]|1[0-9])s ago\)"
+)
 CONNECT_AT_BOOT = re.compile(r"^\s*ethernet[01]\.startConnected\s*=", re.IGNORECASE)
 SMOKE_IDENTITY_FIELD = re.compile(
     r'^\s*(displayName|scsi[0-9]+:[0-9]+\.fileName|ethernet[01]\.startConnected)\s*=\s*"([^"]+)"\s*$',
@@ -50,11 +57,14 @@ def _assert_path(state: Path, run_id: int) -> Path:
     return vmx
 
 
-def _verify_tools(vmx: Path) -> None:
+def _verify_tools(vmx: Path) -> bool:
     """Wait for the imported guest to boot far enough to start native VMware Tools.
 
     Args:
         vmx: Exact imported VM configuration path.
+
+    Returns:
+        Whether Workstation reported VMware Tools running before the deadline.
     """
     deadline = time.monotonic() + 420
     while time.monotonic() < deadline:
@@ -66,11 +76,49 @@ def _verify_tools(vmx: Path) -> None:
             check=False,
         )
         if result.returncode == 0 and result.stdout.strip() == "running":
-            return
+            return True
         if not any(path.resolve() == vmx for path in _running_vms()):
             raise WorkstationBuildError("The imported Workstation VM powered off before VMware Tools was ready.")
         time.sleep(5)
-    raise WorkstationBuildError("The imported guest did not report running VMware Tools by the boot deadline.")
+    return False
+
+
+def _stop_smoke(vmx: Path, *, probe_guest_tools: bool) -> bool:
+    """Soft-stop the smoke VM and optionally verify a fresh Tools response.
+
+    Args:
+        vmx: Exact running smoke guest already admitted by its owner.
+        probe_guest_tools: Check the Workstation log for guest acknowledgment.
+    """
+    with ExitStack() as stack:
+        log = None
+        if probe_guest_tools:
+            log_path = vmx.parent / "vmware.log"
+            try:
+                flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+                candidate = stack.enter_context(os.fdopen(os.open(log_path, flags), "rb"))
+                metadata = os.fstat(candidate.fileno())
+                if (
+                    stat.S_ISREG(metadata.st_mode)
+                    and metadata.st_nlink == 1
+                    and log_path.resolve(strict=True) == log_path
+                    and os.path.samestat(metadata, log_path.stat())
+                ):
+                    candidate.seek(0, os.SEEK_END)
+                    log = candidate
+            except OSError:
+                pass  # A missing or inaccessible log cannot confirm Tools.
+
+        _run(["vmrun", "-T", "ws", "stop", str(vmx), "soft"], "Shut down the verified smoke guest", 80, cwd=vmx.parent)
+
+        if log is None:
+            return False
+        appended = log.read(SMOKE_LOG_WINDOW + 1)
+        if len(appended) > SMOKE_LOG_WINDOW:
+            return False
+        _, request, after_request = appended.partition(TOOLS_HALT_REQUEST)
+        before_ack, ack, _ = after_request.partition(TOOLS_HALT_ACK)
+        return bool(request and ack and RECENT_TOOLS_HEARTBEAT.search(before_ack))
 
 
 def _smoke_identity(vmx: Path, owner: tuple[int, int]) -> tuple[tuple[int, int], dict[str, str]]:
@@ -148,6 +196,8 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
         sink.write("\n".join(settings) + "\n")
     staged.replace(vmx)
     _, imported_settings = _smoke_identity(vmx, owner)
+    tools_ready: bool | None = None
+    tools_responded_to_shutdown = False
     try:
         print("Boot the imported OVF in Workstation", flush=True)
         subprocess.run(
@@ -158,7 +208,7 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
             timeout=60,
             check=True,
         )
-        _verify_tools(vmx)
+        tools_ready = _verify_tools(vmx)
     finally:
         running = _running_vms()
         matches = [path for path in running if path.resolve() == vmx]
@@ -170,11 +220,17 @@ def _smoke_import(directory: Path, descriptor: Path, state: Path) -> None:
             admitted = _smoke_identity(vmx, owner)
             if admitted[1] != imported_settings or _running_vms().count(vmx) != 1 or _smoke_identity(vmx, owner) != admitted:
                 raise WorkstationBuildError("The running smoke VM no longer matches its imported identity.")
-            _run(["vmrun", "-T", "ws", "stop", str(vmx), "soft"], "Shut down the verified smoke guest", 80, cwd=directory)
+            tools_responded_to_shutdown = _stop_smoke(vmx, probe_guest_tools=tools_ready is False)
             deadline = time.monotonic() + 45
             while any(path.resolve() == vmx for path in _running_vms()) and time.monotonic() < deadline:
                 time.sleep(2)
     _prove_stopped(vmx)
+    if not tools_ready and not tools_responded_to_shutdown:
+        raise WorkstationBuildError(
+            "The imported guest did not report running VMware Tools or acknowledge the native soft shutdown."
+        )
+    if tools_responded_to_shutdown:
+        print("The imported guest confirmed VMware Tools through a fresh heartbeat and native soft shutdown.", flush=True)
 
 
 def produce(state: Path, run_id: int) -> Path:

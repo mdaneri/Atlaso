@@ -342,6 +342,9 @@ The staged release source stays inside the runner-private build directory. Git a
 through staging so the guest bootstrap administrator can read the PowerCLI verification script and module lock.
 The exporter normalizes Workstation network definitions to Atlaso Management Network followed by Atlaso Services Network.
 The native boot check imports the OVF into a local Workstation VMX using sparse VMDKs.
+The headless smoke check can prove VMware Tools readiness through a fresh heartbeat and a guest acknowledgment of
+Workstation's soft shutdown request. It reads only events logged after requesting shutdown and verifies that the
+same imported VM powers off cleanly.
 
 1. In the private build repository, create the `vmware-build` environment restricted to `main`. Add the
    `OP_SERVICE_ACCOUNT_TOKEN` environment secret with Read access to the `Atlaso Installer CI` 1Password Environment.

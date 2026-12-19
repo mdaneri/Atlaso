@@ -536,14 +536,50 @@ def test_flat_ovf_package_uses_the_same_manifest_and_payload_contract(tmp_path: 
         validator.validate_ovf_package(tmp_path)
 
 
-@pytest.mark.parametrize("changed_disk", [False, True])
-def test_linux_ovf_smoke_binds_power_on_vmx_rewrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_disk: bool) -> None:
-    """Accept an ordinary VMX rewrite and refuse a changed disk before shutdown.
+_TOOLS_SHUTDOWN_LOG = (
+    b"Tools: sending 'OS_Halt' (state = 1) state change request\n"
+    b"Tools: [RunningStatus] Last heartbeat value 277 (last received 0s ago)\n"
+    b"Tools: State change '1' progress: last event 0, event 1, success 1.\n"
+)
+
+
+
+@pytest.mark.parametrize(
+    ("changed_disk", "tools_ready", "old_log", "shutdown_log", "error"),
+    [
+        pytest.param(False, True, b"", b"", "", id="ordinary-vmx-rewrite"),
+        pytest.param(True, True, b"", b"", "no longer matches its imported identity", id="changed-disk"),
+        pytest.param(False, False, b"", _TOOLS_SHUTDOWN_LOG, "", id="fresh-native-ack"),
+        pytest.param(False, False, _TOOLS_SHUTDOWN_LOG, b"", "did not report running", id="stale-native-ack"),
+        pytest.param(
+            False, False, b"", _TOOLS_SHUTDOWN_LOG.replace(b"value 277", b"value 0"),
+            "did not report running", id="absent-heartbeat",
+        ),
+        pytest.param(
+            False, False, b"", _TOOLS_SHUTDOWN_LOG.replace(b"success 1", b"success 0"),
+            "did not report running", id="unacknowledged-shutdown",
+        ),
+    ],
+)
+def test_linux_ovf_smoke_binds_power_on_vmx_rewrite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    changed_disk: bool,
+    tools_ready: bool,
+    old_log: bytes,
+    shutdown_log: bytes,
+    error: str,
+) -> None:
+    """Require the owned VM identity and positive Tools evidence.
 
     Args:
         tmp_path: Owned location for the synthetic Workstation import.
         monkeypatch: Fixture for the Workstation provider calls.
         changed_disk: Whether startup changes the imported disk reference.
+        tools_ready: Result of the native VMware Tools status query.
+        old_log: Workstation log content before requesting shutdown.
+        shutdown_log: Workstation log content appended during shutdown.
+        error: Expected failure message, or empty for acceptance.
     """
     running: list[Path] = []
     stopped: list[Path] = []
@@ -566,6 +602,8 @@ def test_linux_ovf_smoke_binds_power_on_vmx_rewrite(tmp_path: Path, monkeypatch:
             vmx = Path(args[-2])
             assert args[-1] == "soft"
             assert running == [vmx]
+            with (vmx.parent / "vmware.log").open("ab") as stream:
+                stream.write(shutdown_log)
             running.remove(vmx)
             stopped.append(vmx)
 
@@ -583,19 +621,19 @@ def test_linux_ovf_smoke_binds_power_on_vmx_rewrite(tmp_path: Path, monkeypatch:
         replacement = vmx.with_suffix(".rewrite")
         replacement.write_text(content + 'uuid.bios = "synthetic"\n', encoding="utf-8")
         replacement.replace(vmx)
+        (vmx.parent / "vmware.log").write_bytes(old_log)
         running.append(vmx)
 
     monkeypatch.setattr(workstation, "_run", command)
     monkeypatch.setattr(workstation, "_running_vms", lambda: list(running))
-    monkeypatch.setattr(workstation, "_verify_tools", lambda _: None)
+    monkeypatch.setattr(workstation, "_verify_tools", lambda _: tools_ready)
     monkeypatch.setattr(workstation, "_prove_stopped", lambda _: None)
     monkeypatch.setattr(workstation.subprocess, "run", start)
     directory = tmp_path / "smoke"
 
-    if changed_disk:
-        with pytest.raises(workstation.WorkstationBuildError, match="no longer matches its imported identity"):
+    if error:
+        with pytest.raises(workstation.WorkstationBuildError, match=error):
             workstation._smoke_import(directory, tmp_path / "fixture.ovf", tmp_path)
-        assert not stopped
     else:
         workstation._smoke_import(directory, tmp_path / "fixture.ovf", tmp_path)
-        assert stopped == [directory / "Atlaso-OVF-Smoke.vmx"]
+    assert stopped == ([] if changed_disk else [directory / "Atlaso-OVF-Smoke.vmx"])
