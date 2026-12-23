@@ -9,6 +9,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pytest
+import yaml
 
 from scripts.installation import combined_release
 from scripts.virtualization import (
@@ -243,3 +244,41 @@ def test_software_inventory_excludes_the_canonical_published_ova() -> None:
         combined_release.asset_records({**record, "draft": True}, TAG)
     with pytest.raises(validate_ova.OvaSizeLimitError, match="OVA_SIZE_LIMIT_EXCEEDED"):
         combined_release.asset_records({"draft": False, "assets": [{**ova, "size": 2_000_000_000}]}, TAG)
+
+
+def test_workstation_dispatch_artifacts() -> None:
+    """Only diagnostics upload the OVF. Publication retries consume the original build."""
+    path = Path(__file__).parents[1] / "scripts/virtualization/workstation-build.yml"
+    workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    option = workflow["on"]["workflow_dispatch"]["inputs"]["upload_ovf"]
+    assert (option["type"], option["required"], option["default"]) == ("boolean", "false", "false")
+    jobs = workflow["jobs"]
+    build = jobs["build"]
+    archive = next(step for step in build["steps"] if step.get("id") == "archive")
+    assert "if" not in archive and archive["env"]["PACKAGE"] == "${{ steps.ovf.outputs.package }}"
+    wheel, raw, ova = [
+        step
+        for job in jobs.values()
+        for step in job["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert raw["if"] == "inputs.upload_ovf"
+    assert raw["with"]["path"] == "${{ steps.ovf.outputs.package }}/*"
+    assert raw["with"]["retention-days"] == "1"
+    for step in (wheel, ova):
+        assert "if" not in step and step["with"]["retention-days"] == "3"
+    assert ova["with"]["path"] == "${{ steps.archive.outputs.archive }}"
+    assert build["outputs"]["attempt"] == "${{ steps.state.outputs.attempt }}"
+    assert ova["with"]["name"].endswith("-${{ steps.state.outputs.attempt }}")
+    retry = ova["with"]["name"].replace("steps.state", "needs.build")
+    assert jobs["publish"]["environment"] == "vmware-publish"
+    assert {
+        name: [step["with"]["name"] for step in job["steps"]
+               if step.get("uses", "").startswith("actions/download-artifact@")]
+        for name, job in jobs.items()
+    } == {
+        "wheelhouse": [],
+        "build": [wheel["with"]["name"]],
+        "publish": [wheel["with"]["name"], retry],
+        "cleanup": [wheel["with"]["name"]],
+    }
