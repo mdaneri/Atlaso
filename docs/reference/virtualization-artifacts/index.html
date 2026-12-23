@@ -5160,8 +5160,17 @@ same imported VM powers off cleanly.</p>
 <li>Dispatch <strong>Build and publish VMware OVA</strong> on <code>main</code> with the exact published software release tag, for
    example <code>v0.9.572</code>. Verify native VMware import, boot with disconnected NICs, VMware Tools readiness,
    and the published asset verification. Download <code>atlaso-v0.9.572.ova</code> from the matching
-   <code>mdaneri/Atlaso</code> release. The private actions artifacts also provide the OVF package and OVA staging archive.</li>
+   <code>mdaneri/Atlaso</code> release.</li>
 </ol>
+<p>The build assembles the OVA from the local, boot-tested OVF. Select <code>upload_ovf</code> at dispatch only when you need
+the raw package for diagnostics. That upload lasts one day and is independent of PowerCLI diagnostics.</p>
+<p>Actions retains the SDK wheelhouse and verified OVA for three days each, starting at each upload. Complete
+protected approvals and retry failed publication with <strong>Re-run failed jobs</strong> before the earlier artifact expires.
+The publisher uses the successful build attempt's OVA. Cleanup also needs the wheelhouse. Publishing a Release
+asset does not free Actions storage, and Actions expiry does not remove the Release asset.</p>
+<p>After expiry, check the matching Release first. If the asset is absent, dispatch a fresh build for the same
+signed tag. If the asset exists, verify it against the original publication evidence before recovering the
+original run's cleanup. A rebuild can produce different bytes and cannot replace an existing asset.</p>
 <p>An OVA of 2,000,000,000 bytes or greater fails with <code>OVA_SIZE_LIMIT_EXCEEDED</code>, including the observed archive size.
 The protected job appends only the canonical OVA asset and independently verifies the public SHA-256 and byte length.
 An existing byte-identical asset is reusable. A different asset with the same name, an immutable GitHub Release,
