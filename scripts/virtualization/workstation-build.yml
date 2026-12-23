@@ -7,6 +7,11 @@ on:
         description: Published Atlaso software release tag (vX.Y.Z)
         required: true
         type: string
+      upload_ovf:
+        description: Upload the raw OVF package for diagnostics (1 day)
+        required: false
+        type: boolean
+        default: false
       powercli_diagnostics:
         description: Capture PowerCLI diagnostics before guest cleanup
         required: false
@@ -48,7 +53,7 @@ jobs:
           name: atlaso-sdk-wheelhouse
           path: ${{ runner.temp }}/atlaso-sdk-wheelhouse
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
 
   build:
     needs: wheelhouse
@@ -134,14 +139,15 @@ jobs:
         env:
           ROOT: ${{ steps.state.outputs.root }}
         run: python -B -m scripts.virtualization.workstation_export --state "$ROOT/state" --run-id "$GITHUB_RUN_ID"
-      - name: Upload the complete VMware OVF package
+      - name: Upload the complete VMware OVF package for diagnostics
+        if: inputs.upload_ovf
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: VMware-OVF-${{ inputs.release_tag }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.ovf.outputs.package }}/*
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 1
       - name: Assemble and verify a standalone VMware OVA
         id: archive
         shell: bash
@@ -157,7 +163,7 @@ jobs:
           path: ${{ steps.archive.outputs.archive }}
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
+          retention-days: 3
 
   publish:
     needs: build

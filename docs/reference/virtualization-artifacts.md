@@ -359,7 +359,19 @@ same imported VM powers off cleanly.
 3. Dispatch **Build and publish VMware OVA** on `main` with the exact published software release tag, for
    example `v0.9.572`. Verify native VMware import, boot with disconnected NICs, VMware Tools readiness,
    and the published asset verification. Download `atlaso-v0.9.572.ova` from the matching
-   `mdaneri/Atlaso` release. The private actions artifacts also provide the OVF package and OVA staging archive.
+   `mdaneri/Atlaso` release.
+
+The build assembles the OVA from the local, boot-tested OVF. Select `upload_ovf` at dispatch only when you need
+the raw package for diagnostics. That upload lasts one day and is independent of PowerCLI diagnostics.
+
+Actions retains the SDK wheelhouse and verified OVA for three days each, starting at each upload. Complete
+protected approvals and retry failed publication with **Re-run failed jobs** before the earlier artifact expires.
+The publisher uses the successful build attempt's OVA. Cleanup also needs the wheelhouse. Publishing a Release
+asset does not free Actions storage, and Actions expiry does not remove the Release asset.
+
+After expiry, check the matching Release first. If the asset is absent, dispatch a fresh build for the same
+signed tag. If the asset exists, verify it against the original publication evidence before recovering the
+original run's cleanup. A rebuild can produce different bytes and cannot replace an existing asset.
 
 An OVA of 2,000,000,000 bytes or greater fails with `OVA_SIZE_LIMIT_EXCEEDED`, including the observed archive size.
 The protected job appends only the canonical OVA asset and independently verifies the public SHA-256 and byte length.
