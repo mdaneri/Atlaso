@@ -300,7 +300,7 @@ def unchecked_history(previous: dict[str, Any], reason: str) -> dict[str, Any]:
         previous: Prior address evidence for the same applied pool.
         reason: Why this run has not checked the address.
     """
-    current = dict(previous, status="unknown", reason=reason, observed_mac_addresses=[],
+    current: dict[str, Any] = dict(previous, status="unknown", reason=reason, observed_mac_addresses=[],
                    expected_mac_addresses=[], expected_client_ids=[], verified_at=None,
                    unresolved=False, previous_status=None, resolved_at=None)
     current.pop("retained_finding", None)
