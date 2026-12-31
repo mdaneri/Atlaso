@@ -157,7 +157,7 @@ def routing_permission_rows(targets: list[dict[str, Any]], rules: list[RoutingRu
             continue
         for version in (4, 6) if routing_family(rule) == 0 else (routing_family(rule),):
             active_policies.setdefault((rule.source_interface, rule.destination_interface, version), set()).add(routing_policy(rule))
-    candidates = [dict(row, policy="automatic", ip_family=0) for row in generated_routing_permission_rows(targets)]
+    candidates: list[dict[str, Any]] = [dict(row, policy="automatic", ip_family=0) for row in generated_routing_permission_rows(targets)]
     for rule in rules:
         candidates.append({"id": rule.id, "name": rule.name, "enabled": rule.enabled,
                            "source_interface": rule.source_interface, "destination_interface": rule.destination_interface,
