@@ -92,8 +92,16 @@ map of their lowercase SHA-256 pins. The trusted controller supplies the current
 
 Use the installed plugin's packaged `guarded_guest` client with the approved profile and certificate pin.
 Use `connection_status` and `inventory` first. Confirm the expected vCenter and exact placement.
-Supply approved guest reference names under `appliance` and `peer`. An omitted reference checks Tools readiness
-only. Require `guest_status` to report authenticated access for both IDs before starting either guest probe.
+With plugin 0.6.0 or later, select `references=None` only after approving the native guest default.
+Register it once through the plugin's interactive `guest_default.py` setup for the exact vCenter endpoint
+and instance UUID. The account must already work in both guests. If `guest_default_status` reports the
+default unavailable, check registration and the current user's credential store before provisioning.
+
+The guard compares the endpoint, vCenter UUID, both VM IDs and their BIOS and instance UUIDs. It requests
+two separate five-minute bindings, verifies authenticated `guest_status` for both guests and releases the
+references on exit, including a partial bind or a failed operation. Preserve uncertain outcomes for manual
+reconciliation. Never record the temporary references. Alternatively, explicitly supply approved aliases
+under `appliance` and `peer`. No automatic credential fallback occurs.
 For example, inside the async controller, list a reviewed directory on the peer:
 
 ```python
@@ -103,7 +111,7 @@ from scripts.interop.vsphere_admission import guarded_step
 async with connect() as client:
     result = await guarded_step(
         client=client, receipts=original_bytes, pins=creation_pins, scope=current_scope,
-        references=approved_aliases, role="peer", tool="guest_file_list",
+        references=None, role="peer", tool="guest_file_list",
         arguments={"path": reviewed_directory}, record=append_observation,
     )
 ```

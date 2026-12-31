@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 from collections.abc import Callable
+from contextlib import AsyncExitStack
 from pathlib import Path
 from uuid import UUID
 
@@ -172,7 +173,44 @@ async def _inventory(client, plan: dict) -> dict:
     return row
 
 
-async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, references: dict,
+async def _release(client, vm_id: str, reference: str) -> None:
+    reply = await _call(client, "guest_default_release", {"vm_id": vm_id, "credential_ref": reference})
+    _require(reply["vm_id"] == vm_id and reply["released"] is True)
+
+
+async def _bind_defaults(client, plan: dict, baseline: dict, stack: AsyncExitStack) -> dict:
+    """Check both live identities before acquiring any temporary guest reference."""
+    intent = plan["intent"]
+    identities = {}
+    references = {}
+
+    async def check():
+        row = await _inventory(client, plan)
+        _require(row == dict(baseline, observed_at=row["observed_at"]))
+
+    for role in ROLES:
+        vm = plan[role]
+        expected = {key: vm[key] for key in ("vm_id", "bios_uuid", "instance_uuid")}
+        expected.update(url=f"https://{intent['server']}/sdk", vcenter_uuid=intent["vcenter_uuid"])
+        await check()
+        status = await _call(client, "guest_default_status", {"vm_id": vm["vm_id"]})
+        _require(status["available"] is True and all(status[k] == v for k, v in expected.items()))
+        await check()
+        identities[role] = expected
+
+    for role, identity in identities.items():
+        await check()
+        response = await _call(client, "guest_default_bind", dict(identity, ttl_seconds=300))
+        ref = response["credential_ref"]
+        _require(response["vm_id"] == identity["vm_id"] and re.fullmatch("native:[0-9a-f]{32}", ref))
+        stack.push_async_callback(_release, client, identity["vm_id"], ref)
+        _require(ref not in references.values())
+        references[role] = ref
+        await check()
+    return references
+
+
+async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, references: dict | None,
                        role: str, tool: str, arguments: dict, record: Callable) -> dict:
     """Dispatch one operation through the installed vSphere plugin with fresh evidence.
 
@@ -181,24 +219,32 @@ async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, refer
         receipts: Trusted journal bytes for intent, creation and boot.
         pins: Corresponding independent SHA-256 values retained at creation.
         scope: Independently selected task, case and reviewed source.
-        references: Approved VM-scoped native guest references or explicit Environment aliases.
+        references: Select None for the approved native default, or supply explicit per-VM aliases.
         role: Name of the one target guest.
         tool: Authorized plugin Guest Operation.
         arguments: Reviewed operation parameters without VM or credential selectors.
         record: Synchronous durable public observation writer, raising on failure.
     """
-    _require(role in ROLES and set(references) == set(ROLES))
-    # Native references are scoped by endpoint and VM ID. The same name can
-    # select independent entries. Environment aliases have a shared namespace.
-    references = dict(references)
-    _require(all(isinstance(a, str) and re.fullmatch(r"(?:op:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", a)
-                 for a in references.values()))
-    _require(not references["peer"].startswith("op:") or references["peer"] != references["appliance"])
+    _require(role in ROLES)
+    if references is not None:
+        _require(set(references) == set(ROLES))
+        references = dict(references)
+        _require(all(isinstance(a, str) and re.fullmatch(r"(?:op:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", a)
+                     for a in references.values()))
+        _require(not references["peer"].startswith("op:") or references["peer"] != references["appliance"])
     _require(tool in {"guest_process_start", "guest_process_list", "guest_file_upload",
                       "guest_file_download", "guest_file_list"})
     _require(not {"vm_id", "credential_ref"}.intersection(arguments))
     plan = _plan(receipts, pins, scope)
     baseline = await _inventory(client, plan)
+    async with AsyncExitStack() as stack:
+        if references is None:
+            references = await _bind_defaults(client, plan, baseline, stack)
+        return await _dispatch(client, plan, baseline, references, role, tool, arguments, record)
+
+
+async def _dispatch(client, plan, baseline, references, role, tool, arguments, record):
+    scope = plan["intent"]["scope"]
     deadline = time.monotonic() + 120
 
     async def invoke(target: str, name: str, params: dict) -> dict:

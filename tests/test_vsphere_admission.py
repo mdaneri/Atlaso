@@ -159,3 +159,62 @@ def test_one_step(monkeypatch, lab, fault):
         assert calls.count("guest_process_start") == 2
     else:
         assert "guest_file_list" not in calls
+
+
+@pytest.mark.parametrize("fault", ["none", "missing", "wrong_vm", "second_bind", "guest", "release", "drift"])
+def test_native_default_lifetime(lab, fault):
+    from test_vsphere_topology import inventory
+
+    intent, created, _ = lab
+    receipts, pins = encode(*lab)
+    plan = admission._plan(receipts, pins, intent["scope"])
+    bindings = {}
+    released = []
+    dispatched = []
+
+    async def call_tool(name, args):
+        if name == "certificate_inspect":
+            data = dict(host=intent["server"], port=443, sha256=SHA)
+        elif name == "standard_network_evidence":
+            data = inventory(plan)
+            if bindings and fault == "drift":
+                data["switch"]["uplinks"].append("unexpected")
+        else:
+            vm_id = args["vm_id"]
+            role, = [r for r in admission.ROLES if created[r]["vm_id"] == vm_id]
+            identity = {k: created[role][k] for k in ("vm_id", "bios_uuid", "instance_uuid")}
+            identity.update(url="https://vc.example.test/sdk", vcenter_uuid=intent["vcenter_uuid"])
+            if name == "guest_default_status":
+                data = dict(identity, available=not (fault == "missing" and role == "peer"))
+                if fault == "wrong_vm" and role == "peer":
+                    data["bios_uuid"] = created["appliance"]["bios_uuid"]
+            elif name == "guest_default_bind":
+                assert args == dict(identity, ttl_seconds=300)
+                if fault == "second_bind" and role == "peer":
+                    return NS(isError=True)
+                bindings[vm_id] = "native:" + uuid4().hex
+                data = dict(vm_id=vm_id, credential_ref=bindings[vm_id])
+            else:
+                assert args["credential_ref"] == bindings[vm_id]
+                if name == "guest_default_release":
+                    released.append(vm_id)
+                    data = dict(vm_id=vm_id, released=fault != "release")
+                else:
+                    dispatched.append(name)
+                    data = dict(vm_id=vm_id, ready=True, authenticated=fault != "guest", pid=12,
+                                processes=[dict(pid=12, ended_at="now", exit_code=0)])
+        return NS(isError=False, structuredContent=data)
+
+    writer = Mock()
+    action = admission.guarded_step(client=NS(call_tool=call_tool), receipts=receipts, pins=pins,
+                                    scope=intent["scope"], references=None, role="peer",
+                                    tool="guest_file_list", arguments={"path": "/tmp"}, record=writer)
+    if fault == "none":
+        asyncio.run(action)
+    else:
+        with pytest.raises(ValueError):
+            asyncio.run(action)
+    assert len(bindings) == {"missing": 0, "wrong_vm": 0, "second_bind": 1, "drift": 1}.get(fault, 2)
+    assert released == list(reversed(bindings))
+    assert dispatched.count("guest_file_list") == int(fault in {"none", "release"})
+    assert "native:" not in str(writer.call_args_list)
