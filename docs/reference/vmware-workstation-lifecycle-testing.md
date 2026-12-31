@@ -13,6 +13,10 @@ The shared lifecycle host-state checks verify that first-boot appliances retain 
 `VCF.PowerCLI==9.1.2.25952617`, and `Connect-VIServer` after the wheel-only test deployment. The PowerCLI import and
 command check run directly as the unprivileged appliance SSH user rather than through sudo.
 
+For native DHCP conflict and certificate handoff, see
+[platform selection and vSphere admission](certificate-address-control.md#vsphere-native-validation).
+Workstation commands on this page still require their original VMX and LAN evidence.
+
 ## Focused NTP cold-start acceptance
 
 Use `invoke-lifecycle-test.ps1 -NtpColdStartOnly` for a fresh NTP acquisition and rollback fixture. This is a separate

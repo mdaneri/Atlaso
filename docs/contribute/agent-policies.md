@@ -362,7 +362,11 @@ preserved with their affected subsystem below. Keep new requirements at their to
   If the task requires independent enforcement, verify a separate control that continuously restricts attachments
   and address use. The private segment, inventory checks, and address reservations establish bounded observations.
   Keep the independent-enforcement evidence and merge authority separate from trusted-host test results.
-- Canonical image builds and live appliance testing use VMware Workstation. VMware Workstation is installed by default at
+- Use VMware Workstation for canonical image builds and the full lifecycle suite. For native IPv4 DHCP conflict
+  and certificate handoff only, maintainers may select the
+  [vSphere admission procedure](../reference/certificate-address-control.md#vsphere-native-validation).
+  Its separate trusted-controller checks precede each operation. Keep Workstation admission unchanged.
+  VMware Workstation is installed by default at
   `C:\Program Files\VMware\VMware Workstation`; use `vmrun.exe` there with the helpers under `scripts/windows/vmware/`.
 - The Photon OS 5.0 canonical template lives under `image/vmware-workstation/`. Hyper-V, KVM, and Proxmox VE are
   portable artifacts exported from its validated payload and must not grow independent image-build or lifecycle stacks.
@@ -775,7 +779,7 @@ preserved with their affected subsystem below. Keep new requirements at their to
 
 ### Preserved implementation boundaries
 
-- VMware Workstation is the canonical image-build and live appliance target. Treat Hyper-V, KVM, and Proxmox VE only as
+- VMware Workstation owns canonical builds and full lifecycle tests. Treat Hyper-V, KVM, and Proxmox VE only as
   portable artifacts exported from the validated VMware template; do not add provider-specific appliance build or
   lifecycle stacks. Preserve the documented two-NIC, four-SCSI-disk import contract and validate target compatibility
   without presenting it as canonical lifecycle evidence.

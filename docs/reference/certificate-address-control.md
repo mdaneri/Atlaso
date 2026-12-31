@@ -8,8 +8,7 @@ status: current
 
 # Certificate handoff address-control procedure
 
-This procedure defines a trusted-host acceptance path for certificate address handoff on an ISO-installed or originally
-imported OVA appliance.
+Workstation supports trusted-host certificate address handoff on an ISO-installed or originally imported OVA appliance.
 It uses one task-owned Workstation appliance and one task-owned Linux peer attached to the same dedicated private LAN
 segment. The maintainer trusts the Windows Workstation host administrator to account for that host's VMs and to avoid
 changing the test topology during acceptance. The evidence supports a controlled lab result; it is not proof against
@@ -24,6 +23,114 @@ reservation invalidates the run.
 The acceptance cases below cover the existing fixture: one dedicated IPv4 management interface, `eth0`, with IPv6
 disabled and an explicitly configured static baseline. They do not establish Access-management acceptance for #852 or
 support for other interface roles or address families.
+
+## vSphere native validation
+
+| Scenario | Workstation | vSphere |
+| --- | --- | --- |
+| Canonical build, export, full lifecycle, NTP and unrelated scenarios | Existing procedures | Outside this path |
+| Original OVA, ordinary CA rotation and static handoff | Existing trusted-host procedure | Outside this path |
+| Dedicated IPv4 management DHCP conflict and certificate handoff | Original VMX and LAN admission | Fresh ISO appliance and Linux peer on one isolated standard switch |
+
+Native execution is pending the vSphere plugin's isolation inventory, verified ISO handling, guest credential
+references and installer control. Do not run this adapter directly or substitute another provider while plugin
+integration is pending. The following procedure describes the intended maintainer-controlled path.
+The trusted boundary includes the controller,
+vCenter and ESXi administrators, complete inventory visibility and an exclusive change window for the selected
+objects. Prevent other writers, migration, automated reconfiguration and attachment for the duration. Coordinate
+only the selected objects, addresses and transactions. These bounded checks cannot enforce continuous exclusion.
+If independent enforcement is required, provide separate evidence of that control before proceeding.
+
+### Authorize and create the pair
+
+1. Obtain explicit placement, creation, guest operation, power and removal authority. Verify the operator-approved
+   vCenter CA, hostname, leaf SHA-256 and instance UUID independently. Use the
+   [credential policy](../contribute/credential-policy.md) for the bounded controller. Use only concealed credentials
+   in memory. Keep SDK exceptions, console input, authentication objects and transfer URLs out of logs and receipts.
+2. Check the open same-repository PR, reviewed head, clean task checkout, installed software source, signed ISO
+   provenance and peer image. Preserve the original installation and inspection evidence. Verify the selected host
+   is connected, outside maintenance, supports the guest IDs and has adequate capacity, read-write datastore
+   mounts and access to the intended media. Preserve the canonical image and offline ISO size gates.
+3. Before provisioning, record intent in the durable task journal outside all cleanup roots. Reserve new names,
+   addresses and a new run UUID. Use the approved vSphere provider to create a host-local standard switch with no
+   uplinks, one untagged port group, no VMkernel interface and no other connections. Verify empty membership.
+   Install the ISO appliance and a separate offline peer with VMware Tools. Each has just one connected Ethernet
+   adapter on this group. No management NIC, bridge, NAT, forwarding, physical device or second network is allowed.
+   Use the exact VM consoles and Guest Operations for control. No Workstation resources are imported or borrowed.
+4. Record each creation result immediately, including provider task, placement, disk and media identities. Check
+   each partial topology before proceeding. Inspect VM hardware and boot media before power-on. Record the
+   independent public identities at first boot from those consoles. Verify the installed inspection against the
+   original signed software, helper and wheel. Never create ownership evidence retrospectively.
+5. Use an independent fresh pair and network for **each** case. Reject any VM instance UUID, network or switch
+   already claimed by another run in the durable creation journal. Preserve the original receipt bytes and
+   independently recorded SHA-256 values. No snapshot reset, retry on an uncertain Apply, or reuse of retained labs.
+
+### Invoke the vSphere guard
+
+Use the Python 3.14 controller interface in `scripts.interop.vsphere_admission` inside the bounded credential
+consumer. Supply three original UTF-8 JSON byte strings keyed by `intent`, `created` and `boot` and the separate
+map of their lowercase SHA-256 pins. The trusted controller supplies the current scope independently.
+
+- `intent` contains `scope`, `run_id`, `server` (DNS name), `tls_sha256` (DER leaf), `vcenter_uuid`, `host_id`,
+  `installer_source_commit`, and `appliance` and `peer` objects with absolute original media `path` and `image_sha256`.
+  Scope contains `repository` (`mdaneri/Atlaso`), positive integer `issue` and `pr`, `task_id`, `run_id`, `case`
+  (`replacement` or `exhausted`), reviewed harness `source_commit` and signed wheel `deployed_commit`.
+- `created` contains `intent_sha256`, `host_id`, `network_id`, `switch_key`, `portgroup_key` and both role objects.
+  Each contains `vm_id`, `instance_uuid`, `bios_uuid`, lowercase colon-separated `mac` and `image_sha256`.
+  Use managed object IDs and native host configuration keys. Retain the individual provider receipts as well.
+- `boot` contains `created_sha256`, the decoded ISO installed inspection `report` and both role objects with
+  `instance_uuid`, `change_version` (VM configuration after setup), Linux `boot_id` and `ssh_public_file_sha256`
+  for the exact public Ed25519 host key file including its newline.
+
+```python
+from scripts.interop.vsphere_admission import guarded_step
+
+guarded_step(receipts=original_bytes, pins=creation_pins, scope=current_scope,
+             ca=approved_ca_path, credentials=controller_credentials,
+             step=one_authorized_operation, record=append_observation)
+```
+
+The credential map supplies vCenter `user` and `password` and per-VM pyVmomi guest authentication objects under
+`appliance` and `peer`. The writer takes phase and public observation, durably associates them with that operation
+and the receipt pins, and raises on failure. The synchronous operation receives the two verified VM objects in
+appliance, peer order. Issue one bounded action immediately, without queueing or replay. Call the guard anew
+for each guest change, Save, Apply and restoration. It probes both guests through Tools and rechecks membership
+before dispatch and after return. On any failure stop, preserve evidence and reconcile read-only before a new
+admission. The guard itself never submits Apply, interprets packets or deletes infrastructure.
+
+### Record appliance acceptance separately
+
+Use the same trusted-host IPv4 baseline, route and DNS absence checks, public CA and leaf pins, reviewed protected
+Apply scope and retirement probes as below. Run authenticated UI and numeric HTTPS probes from the isolated peer.
+Require CA and IP SAN verification, normal login, original job identity, terminal status and native readback.
+Retain the sanitized intent before submission and original job response before polling. A lost response or drift
+prohibits automatic resubmission or restoration.
+
+Capture on the private peer before triggering DHCP. Correlate timestamps, transaction IDs, client MAC, server ID
+and address. Require the occupied OFFER, REQUEST and ACK, ARP probe and conflicting reply, DHCPDECLINE for that
+address and fresh DISCOVER in order. Keep capture and lease evidence, Apply status, native routes, addresses,
+listeners, DNS and certificate observations. A timeout, rejection alone or a Tools address cannot pass.
+
+- **Replacement** requires a different OFFER and ACK, a working replacement lease and route, successful Apply,
+  trusted HTTPS at the new address and retirement of the previous address.
+- **Exhausted** requires proof of no remaining eligible lease, failed Apply with completed rollback, the original
+  static configuration, routes, DNS and trusted HTTPS restored, and no rejected address or listener left behind.
+
+Verify restoration to baseline after each case, including certificate and retired-address checks. Keep the
+[known Photon limitation](../operate/networking.md#check-for-duplicate-ip-addresses) visible when reporting results.
+Record provider readiness separately from either appliance result.
+
+For authorized teardown, reconcile outstanding jobs and capture first. Recheck the original provider records,
+UUIDs, placement, backing and exact membership before each change. Use the provider's scoped shutdown and deletion
+operations only for the two owned VMs. Verify each removal and expected remaining membership. Remove the empty
+owned group then its empty no-uplink switch only after fresh identity and dependency checks. Retain ambiguous or
+shared objects and report them. Never run Workstation cleanup against vSphere IDs.
+
+### Native readiness record
+
+On 2026-12-31 the vSphere plugin returned vCenter 9.1.1 build 25712839 and enumerated datacenter, host, datastore,
+pool and folder inventory read-only. No resources were created and no guest operations ran. It establishes
+inventory access only. Neither guarded guest admission nor either DHCP case has a native result from this check.
 
 ## Dual-stack contract preparation
 
