@@ -95,6 +95,27 @@ def test_capture_report_blocks_capture_when_official_runtime_pin_is_unavailable(
     assert profile["status"] == "requires_review"
 
 
+@pytest.mark.parametrize("package", ["linux", "openssh-server", "python3-pip", "systemd"])
+def test_fresh_capture_requires_each_reviewed_runtime_digest(package: str) -> None:
+    """A new official candidate alone cannot authorize a runtime profile.
+
+    Args:
+        package: Reviewed package whose digest disappears from the repository.
+    """
+    profiles = {**refresh_drift._RUNTIME_PROFILES, **content_inspection.PHOTON_MODULE_RPMS,
+                **content_inspection.PHOTON_BOOTSTRAP_PIP_RPMS}
+    names = sorted(profiles)
+    current = [_record(name, "0:1-1.ph5", profiles[name]) for name in names]
+    report = refresh_drift.capture_drift_report([], current, names)
+    assert report["status"] == "requires_capture"
+    assert report["authenticated_transaction_validated"] is False
+
+    current[names.index(package)]["sha256"] = "a" * 64
+    report = refresh_drift.capture_drift_report([], current, names)
+    assert report["status"] == "requires_review"
+    assert [p["name"] for p in report["profiles"] if not p["official_pin_available"]] == [package]
+
+
 def test_profile_digest_drift_requires_review_and_unknown_profile_refuses() -> None:
     expected = content_inspection.PHOTON_OPENSSH_SHA256
     captured = [_record("openssh-server", "0:10.6p2-1.ph5", "c" * 64)]
