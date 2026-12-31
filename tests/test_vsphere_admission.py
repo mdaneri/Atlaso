@@ -18,10 +18,22 @@ HEAD = "b" * 40
 
 
 def digest(data):
+    """Hash fixture bytes using the receipt digest format.
+
+    Args:
+        data: Synthetic image or receipt bytes.
+    """
     return hashlib.sha256(data).hexdigest()
 
 
 def encode(intent, created, boot):
+    """Serialize the three linked fixture records and retain independent pins.
+
+    Args:
+        intent: Fixture task, placement and image selections.
+        created: Fixture network and VM creation results.
+        boot: First-boot guest and software measurements.
+    """
     receipts, pins = {}, {}
     for key, value in (("intent", intent), ("created", created), ("boot", boot)):
         if pins:
@@ -34,6 +46,11 @@ def encode(intent, created, boot):
 
 @pytest.fixture
 def lab(monkeypatch):
+    """Construct a fresh synthetic pair with pinned installation evidence.
+
+    Args:
+        monkeypatch: Pytest fixture for isolating local source and media checks.
+    """
     image = Path(__file__).resolve()
     media = dict(schema=1, iso_sha256=digest(image.read_bytes()), version="1.2.3", source_commit=HEAD,
                  release_manifest_sha256=SHA, software_verifier_sha256=SHA,
@@ -62,6 +79,12 @@ def lab(monkeypatch):
 
 @pytest.mark.parametrize("field", ["scope", "host", "guest", "report", "image", "receipt", "case", "source"])
 def test_refuses_drift(lab, field):
+    """Verify that a changed receipt or scope fails admission.
+
+    Args:
+        lab: Synthetic intent, creation and boot records.
+        field: Evidence field to change before admission.
+    """
     intent, created, boot = lab
     scope = intent["scope"].copy()
     if field == "scope":
@@ -96,6 +119,13 @@ def test_ambiguous_receipt():
     "environment", "duplicate", "missing", "unauthenticated",
 ])
 def test_one_step(monkeypatch, lab, fault):
+    """Check the operation order and refusal behavior for explicit guest aliases.
+
+    Args:
+        monkeypatch: Pytest fixture for isolating local source and media checks.
+        lab: Synthetic intent, creation and boot records.
+        fault: Scenario selecting the expected outcome or injected failure.
+    """
     from test_vsphere_topology import inventory
 
     intent, _, _ = lab
@@ -115,6 +145,12 @@ def test_one_step(monkeypatch, lab, fault):
         references.pop("peer")
 
     async def call_tool(name, args):
+        """Simulate a plugin response for the selected test case.
+
+        Args:
+            name: Exact plugin tool name.
+            args: Arguments received by the simulated plugin.
+        """
         calls.append(name)
         if name == "certificate_inspect":
             cert = dict(host=intent["server"], port=443, sha256="" if fault == "pin" else SHA)
@@ -137,6 +173,12 @@ def test_one_step(monkeypatch, lab, fault):
         return NS(isError=fault == "step" and name == "guest_file_list", structuredContent=data)
 
     def record(phase, evidence):
+        """Track the observation boundary and simulate delayed publication.
+
+        Args:
+            phase: Operation or checkpoint being recorded.
+            evidence: Public observation supplied by the controller.
+        """
         if phase == "before" and fault == "late":
             now[0] += 121
 
@@ -163,6 +205,12 @@ def test_one_step(monkeypatch, lab, fault):
 
 @pytest.mark.parametrize("fault", ["none", "missing", "wrong_vm", "second_bind", "guest", "release", "drift"])
 def test_native_default_lifetime(lab, fault):
+    """Verify temporary reference ownership across success and partial failure.
+
+    Args:
+        lab: Synthetic intent, creation and boot records.
+        fault: Scenario selecting the expected outcome or injected failure.
+    """
     from test_vsphere_topology import inventory
 
     intent, created, _ = lab
@@ -173,6 +221,12 @@ def test_native_default_lifetime(lab, fault):
     dispatched = []
 
     async def call_tool(name, args):
+        """Simulate a plugin response for the selected test case.
+
+        Args:
+            name: Exact plugin tool name.
+            args: Arguments received by the simulated plugin.
+        """
         if name == "certificate_inspect":
             data = dict(host=intent["server"], port=443, sha256=SHA)
         elif name == "standard_network_evidence":

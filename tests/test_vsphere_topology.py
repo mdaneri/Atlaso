@@ -8,6 +8,11 @@ from scripts.interop.vsphere_topology import inspect_pair
 
 
 def inventory(plan):
+    """Build a complete two-guest standard network observation.
+
+    Args:
+        plan: Admitted fixture identities and source expectations.
+    """
     vms = []
     for role in ("appliance", "peer"):
         vm = plan[role]
@@ -26,6 +31,11 @@ def inventory(plan):
 @pytest.mark.parametrize("fault", ["none", "stale", "extra", "vlan", "bridge", "uplink", "host", "device",
                                    "nic", "disconnected", "identity", "tools", "group", "path"])
 def test_pair(fault):
+    """Check isolation against a single inventory change.
+
+    Args:
+        fault: Scenario selecting the expected outcome or injected failure.
+    """
     plan = dict(intent=dict(vcenter_uuid="vc"), host_id="host", network_id="net", switch_key="sw",
                 portgroup_key="pg")
     for index, role in enumerate(("appliance", "peer")):

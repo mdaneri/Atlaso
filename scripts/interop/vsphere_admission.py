@@ -26,22 +26,43 @@ ROLES = ("appliance", "peer")
 
 
 def _require(ok: object) -> None:
+    """Stop admission when a prerequisite fails.
+
+    Args:
+        ok: Required admission condition.
+    """
     if not ok:
         raise ValueError("vSphere fixture admission refused")
 
 
 def _digest(value: str) -> str:
+    """Validate a lowercase SHA-256 digest.
+
+    Args:
+        value: Candidate hexadecimal digest.
+    """
     _require(re.fullmatch("[a-f0-9]{64}", value))
     return value
 
 
 def _unique(items: list) -> dict:
+    """Reject duplicate JSON object keys.
+
+    Args:
+        items: Ordered key and value pairs supplied by the JSON decoder.
+    """
     result = dict(items)
     _require(len(result) == len(items))
     return result
 
 
 def _receipt(raw: bytes, pin: str) -> dict:
+    """Check the original byte digest before parsing the bounded receipt.
+
+    Args:
+        raw: Original receipt bytes.
+        pin: Independently retained SHA-256 digest.
+    """
     _require(0 < len(raw) <= 65536 and hashlib.sha256(raw).hexdigest() == _digest(pin))
     result = json.loads(raw, object_pairs_hook=_unique)
     _require(isinstance(result, dict))
@@ -49,6 +70,11 @@ def _receipt(raw: bytes, pin: str) -> dict:
 
 
 def _source(scope: dict) -> None:
+    """Match a clean checkout to the open pull request and linked issue.
+
+    Args:
+        scope: Expected task, issue, pull request and reviewed source identities.
+    """
     commit = scope["source_commit"]
     _require(re.fullmatch("[0-9a-f]{40}", commit))
     for args, wanted in [(("rev-parse", "HEAD"), commit), (("status", "--porcelain", "-uall"), "")]:
@@ -65,6 +91,13 @@ def _source(scope: dict) -> None:
 
 
 def _software(scope: dict, installer: str, helper: str) -> None:
+    """Verify installer and wheel ancestry and the exact installed helper.
+
+    Args:
+        scope: Expected task, issue, pull request and reviewed source identities.
+        installer: Installer source commit from the original ISO.
+        helper: Expected SHA-256 of the normalized appliance helper.
+    """
     for commit in (installer, scope["deployed_commit"]):
         _require(re.fullmatch("[0-9a-f]{40}", commit))
         subprocess.run(["git", "--no-replace-objects", "merge-base", "--is-ancestor", commit,
@@ -75,7 +108,13 @@ def _software(scope: dict, installer: str, helper: str) -> None:
 
 
 def _plan(receipts: dict, pins: dict, scope: dict) -> dict:
-    """Join separately pinned intent, creation and boot records without overriding fields."""
+    """Join separately pinned intent, creation and boot records without overriding fields.
+
+    Args:
+        receipts: Original intent, creation and boot records as bytes.
+        pins: Independent SHA-256 digests keyed by record name.
+        scope: Expected task, issue, pull request and reviewed source identities.
+    """
     _require(set(receipts) == set(pins) == {"intent", "created", "boot"})
     intent, created, boot = (_receipt(receipts[k], pins[k]) for k in ("intent", "created", "boot"))
     _require(created["intent_sha256"] == pins["intent"] and boot["created_sha256"] == pins["created"])
@@ -132,7 +171,12 @@ def _plan(receipts: dict, pins: dict, scope: dict) -> dict:
 
 
 def _probe(plan: dict, role: str) -> str:
-    """Compare public guest facts inside the VM. Return only a process exit code."""
+    """Compare public guest facts inside the VM. Return only a process exit code.
+
+    Args:
+        plan: Admitted fixture identities and source expectations.
+        role: Appliance or peer selected for the operation.
+    """
     boot = plan["boot"][role]
     checks = [
         f'test "$(cat /proc/sys/kernel/random/boot_id)" = {boot["boot_id"]}',
@@ -151,6 +195,13 @@ def _probe(plan: dict, role: str) -> str:
 
 
 async def _call(client, name: str, arguments: dict) -> dict:
+    """Read one successful plugin response as a JSON object.
+
+    Args:
+        client: Connected VMware vSphere plugin session.
+        name: Exact plugin tool name.
+        arguments: Reviewed arguments for the selected operation.
+    """
     result = await client.call_tool(name, arguments)
     _require(result.isError is False)
     data = result.structuredContent
@@ -163,6 +214,12 @@ async def _call(client, name: str, arguments: dict) -> dict:
 
 
 async def _inventory(client, plan: dict) -> dict:
+    """Verify the endpoint certificate and fresh private network observation.
+
+    Args:
+        client: Connected VMware vSphere plugin session.
+        plan: Admitted fixture identities and source expectations.
+    """
     intent = plan["intent"]
     cert = await _call(client, "certificate_inspect", {})
     _require(cert["host"] == intent["server"] and cert["port"] == 443
@@ -174,12 +231,26 @@ async def _inventory(client, plan: dict) -> dict:
 
 
 async def _release(client, vm_id: str, reference: str) -> None:
+    """Revoke only the temporary reference issued for this VM.
+
+    Args:
+        client: Connected VMware vSphere plugin session.
+        vm_id: Managed object ID of the guest that owns the binding.
+        reference: Temporary native binding returned by the plugin.
+    """
     reply = await _call(client, "guest_default_release", {"vm_id": vm_id, "credential_ref": reference})
     _require(reply["vm_id"] == vm_id and reply["released"] is True)
 
 
 async def _bind_defaults(client, plan: dict, baseline: dict, stack: AsyncExitStack) -> dict:
-    """Check both live identities before acquiring any temporary guest reference."""
+    """Check both live identities before acquiring any temporary guest reference.
+
+    Args:
+        client: Connected VMware vSphere plugin session.
+        plan: Admitted fixture identities and source expectations.
+        baseline: Original approved network observation for this operation.
+        stack: Cleanup stack that releases each acquired binding on exit.
+    """
     intent = plan["intent"]
     identities = {}
     references = {}
@@ -244,10 +315,29 @@ async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, refer
 
 
 async def _dispatch(client, plan, baseline, references, role, tool, arguments, record):
+    """Authenticate both guests and probe their identities before the requested operation.
+
+    Args:
+        client: Connected VMware vSphere plugin session.
+        plan: Admitted fixture identities and source expectations.
+        baseline: Original approved network observation for this operation.
+        references: Guest authentication references keyed by role.
+        role: Appliance or peer selected for the operation.
+        tool: Requested Guest Operations tool.
+        arguments: Reviewed arguments for the selected operation.
+        record: Synchronous writer for public topology observations.
+    """
     scope = plan["intent"]["scope"]
     deadline = time.monotonic() + 120
 
     async def invoke(target: str, name: str, params: dict) -> dict:
+        """Check live inventory around a single guest operation.
+
+        Args:
+            target: Guest role for this individual call.
+            name: Exact plugin tool name.
+            params: Tool parameters before adding the verified VM and credential selectors.
+        """
         before = await _inventory(client, plan)
         _require(before == dict(baseline, observed_at=before["observed_at"]))
         _require(time.monotonic() < deadline)
