@@ -91,7 +91,10 @@ def test_ambiguous_receipt():
         admission._receipt(raw, digest(raw))
 
 
-@pytest.mark.parametrize("fault", ["none", "guest", "topology", "late", "center", "step", "pin", "alias", "override"])
+@pytest.mark.parametrize("fault", [
+    "none", "guest", "topology", "late", "center", "step", "pin", "alias", "override",
+    "environment", "duplicate", "missing", "unauthenticated",
+])
 def test_one_step(monkeypatch, lab, fault):
     from test_vsphere_topology import inventory
 
@@ -101,6 +104,15 @@ def test_one_step(monkeypatch, lab, fault):
     now = [0]
     monkeypatch.setattr(admission, "time", NS(monotonic=lambda: now[0]))
     calls = []
+    references = dict(appliance="default", peer="default")
+    if fault == "environment":
+        references = dict(appliance="op:appliance", peer="op:peer")
+    if fault == "duplicate":
+        references = dict(appliance="op:shared", peer="op:shared")
+    if fault == "alias":
+        references["peer"] = "bad alias"
+    if fault == "missing":
+        references.pop("peer")
 
     async def call_tool(name, args):
         calls.append(name)
@@ -115,8 +127,12 @@ def test_one_step(monkeypatch, lab, fault):
                 data["switch"]["uplinks"].append("external")
         else:
             assert calls[-2] == "standard_network_evidence"
-            assert args["credential_ref"].startswith("op:")
-            data = dict(vm_id=args["vm_id"], ready=True, authenticated=True, pid=12,
+            target, = [r for r in admission.ROLES if plan[r]["vm_id"] == args["vm_id"]]
+            assert args["credential_ref"] == references[target]
+            if name == "guest_process_start":
+                assert calls.count("guest_status") == 2
+            data = dict(vm_id=args["vm_id"], ready=True, pid=12,
+                        authenticated=None if fault == "unauthenticated" and target == "peer" else True,
                         processes=[dict(pid=12, ended_at="now", exit_code=int(fault == "guest"))])
         return NS(isError=fault == "step" and name == "guest_file_list", structuredContent=data)
 
@@ -125,15 +141,19 @@ def test_one_step(monkeypatch, lab, fault):
             now[0] += 121
 
     args = dict(client=NS(call_tool=call_tool), receipts=receipts, pins=pins, scope=intent["scope"],
-                references=dict(peer="op:peer", appliance="raw" if fault == "alias" else "op:appliance"),
+                references=references,
                 role="peer", tool="guest_file_list", arguments={"vm_id": "other"} if fault == "override" else {},
                 record=record)
-    if fault == "none":
+    if fault in {"none", "environment"}:
         asyncio.run(admission.guarded_step(**args))
     else:
         with pytest.raises(ValueError):
             asyncio.run(admission.guarded_step(**args))
-    if fault in {"none", "step"}:
+    if fault in {"alias", "duplicate", "missing", "override"}:
+        assert not calls
+    if fault == "unauthenticated":
+        assert "guest_process_start" not in calls
+    if fault in {"none", "environment", "step"}:
         assert calls.count("guest_file_list") == 1
         assert calls[-1] == "standard_network_evidence"
         assert calls.count("guest_process_start") == 2

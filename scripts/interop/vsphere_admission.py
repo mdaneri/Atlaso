@@ -181,14 +181,19 @@ async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, refer
         receipts: Trusted journal bytes for intent, creation and boot.
         pins: Corresponding independent SHA-256 values retained at creation.
         scope: Independently selected task, case and reviewed source.
-        references: Expiring per-role 1Password aliases only.
+        references: Approved VM-scoped native guest references or explicit Environment aliases.
         role: Name of the one target guest.
         tool: Authorized plugin Guest Operation.
         arguments: Reviewed operation parameters without VM or credential selectors.
         record: Synchronous durable public observation writer, raising on failure.
     """
-    _require(role in ROLES and set(references) == set(ROLES) and len(set(references.values())) == 2)
-    _require(all(re.fullmatch(r"op:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", a) for a in references.values()))
+    _require(role in ROLES and set(references) == set(ROLES))
+    # Native references are scoped by endpoint and VM ID. The same name can
+    # select independent entries. Environment aliases have a shared namespace.
+    references = dict(references)
+    _require(all(isinstance(a, str) and re.fullmatch(r"(?:op:)?[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", a)
+                 for a in references.values()))
+    _require(not references["peer"].startswith("op:") or references["peer"] != references["appliance"])
     _require(tool in {"guest_process_start", "guest_process_list", "guest_file_upload",
                       "guest_file_download", "guest_file_list"})
     _require(not {"vm_id", "credential_ref"}.intersection(arguments))
@@ -212,6 +217,7 @@ async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, refer
         status = await invoke(guest, "guest_status", {})
         _require(status["vm_id"] == plan[guest]["vm_id"] and status["ready"] is True
                  and status["authenticated"] is True)
+    for guest in ROLES:
         started = await invoke(guest, "guest_process_start",
                                {"program": "/bin/sh", "arguments": ["-c", _probe(plan, guest)]})
         pid = started["pid"]

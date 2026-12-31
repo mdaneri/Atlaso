@@ -32,12 +32,16 @@ support for other interface roles or address families.
 | Original OVA, ordinary CA rotation and static handoff | Existing trusted-host procedure | Outside this path |
 | Dedicated IPv4 management DHCP conflict and certificate handoff | Original VMX and LAN admission | Fresh ISO appliance and Linux peer on one isolated standard switch |
 
-Use the VMware vSphere plugin for every provider operation. Version 0.4.0 supports two distinct VM aliases
-backed by one approved concealed variable when both bindings explicitly set `allow_shared_source` to true.
-Keep each binding scoped to its own VM ID, instance UUID, BIOS UUID and expiry on the same vCenter.
-On Windows, require the bounded 1Password SDK consumer described in the
-[credential policy](../contribute/credential-policy.md). The CLI-only provider in 0.4.0 cannot satisfy this
-requirement. Stop before provisioning until an SDK-backed provider is available and admitted.
+Use the VMware vSphere plugin for every provider operation. Use its configured vCenter profile for inventory and
+VM management. VMware Tools Guest Operations authenticate separately inside each guest. With maintainer approval,
+use the plugin's configured native guest references for the appliance and peer. The plugin resolves each native
+name against the vCenter endpoint and exact VM ID. The same name may identify distinct guest entries.
+Confirm that each newly created VM has its own approved binding before using it. Never copy the management
+credentials into a guest or fall back to another credential source after an authentication failure.
+
+Native references require no 1Password SDK in the controller. Explicit Environment aliases remain subject to the
+[credential policy](../contribute/credential-policy.md). The controller accepts only reference names and never
+needs access to the underlying passwords.
 
 The trusted boundary includes the controller,
 vCenter and ESXi administrators, complete inventory visibility and an exclusive change window for the selected
@@ -88,7 +92,8 @@ map of their lowercase SHA-256 pins. The trusted controller supplies the current
 
 Use the installed plugin's packaged `guarded_guest` client with the approved profile and certificate pin.
 Use `connection_status` and `inventory` first. Confirm the expected vCenter and exact placement.
-Pass two distinct, operator-provisioned, VM-bound `op:` aliases. Never pass passwords or inject the Environment.
+Supply approved guest reference names under `appliance` and `peer`. An omitted reference checks Tools readiness
+only. Require `guest_status` to report authenticated access for both IDs before starting either guest probe.
 For example, inside the async controller, list a reviewed directory on the peer:
 
 ```python
