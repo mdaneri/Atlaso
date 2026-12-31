@@ -13,6 +13,7 @@ import json
 import re
 import ssl
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, cast
 
 from certificate_ca_baseline import baseline_mode
@@ -336,6 +337,56 @@ def _review_ca_only(client: Any) -> tuple[dict[str, Any], list[str]]:
     if field_selected != selected:
         raise Refusal("ca_only_review_invalid")
     return review, selected
+
+
+def settle_address_ca(client: Any, username: str, password: str, evidence: Path) -> None:
+    """Finish the address-derived CA change after a successful fixture handoff.
+
+    Args:
+        client: Authenticated, CA-validated client at the verified new address.
+        username: Administrator account used to follow the same Apply task.
+        password: Administrator password held in memory for this run.
+        evidence: New task-owned journal path for this single CA-only Apply.
+    """
+    from certificate_peer_proof import publish
+
+    _, pending = client.json("/ui/management/appliance-apply/review")
+    if not pending.get("units"):
+        return
+    if (pending.get("initial_apply_required") is not False or pending.get("pending_count") != 1
+            or pending.get("active_task") is not None
+            or {row.get("id") for row in pending["units"] if row.get("changed") is True} != {"ca"}):
+        raise Refusal("address_ca_followup_requires_only_ca_pending")
+    review, selected = _review_ca_only(client)
+    _, physical = client.request("/ui/management/physical-interfaces")
+    csrf = cast(Any, Page)(physical).csrf
+    if not csrf:
+        raise Refusal("apply_csrf_missing")
+    publish(evidence, {"schema": 1, "requested_units": ["ca"], "selected_units": selected})
+    status, submission = client.json("/ui/management/appliance-apply", {
+        "csrf": csrf, "reviewed_plan": review["plan_token"],
+        "requested_units": review["requested_units"], "selected_units": selected,
+    })
+    job = submission.get("job_id")
+    path = submission.get("status_url")
+    if (status != 202 or not isinstance(job, str) or not re.fullmatch(r"job_[0-9a-f]{12}", job)
+            or path not in (f"/tasks/{job}/status", f"/ui/management/tasks/{job}/status")):
+        raise Refusal("address_ca_followup_not_admitted")
+    publish(evidence.with_suffix(".submitted.json"), {"schema": 1, "job_id": job, "status_path": path})
+    task, _ = cast(Any, wait_task)([client], path, username, password)
+    selected = sorted(selected)
+    children = task.get("_children", [])
+    native = True not in cast(Any, evidence_values)(task, "dry_run")
+    ok = (task.get("id") == job and task.get("type") == "appliance-apply"
+          and task.get("status") == "succeeded" and native
+          and sorted(row.get("component_key", "") for row in children) == selected
+          and all(row.get("status") == "succeeded" for row in children))
+    publish(evidence.with_suffix(".terminal.json"), {
+        "schema": 1, "job_id": job, "status": task.get("status"), "success": ok,
+    })
+    if not ok:
+        raise Refusal("address_ca_followup_apply_failed")
+    client.login(username, password)
 
 
 def exercise_ca_rotation(

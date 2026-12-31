@@ -24,7 +24,11 @@ from pathlib import Path
 # add this entrypoint's directory. Only its pinned sibling namespace is added.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from certificate_ca_baseline import baseline_address, baseline_mode
+from certificate_ca_baseline import (
+    DHCP_CONFLICT_SCENARIOS,
+    baseline_address,
+    baseline_mode,
+)
 from certificate_handoff_native import (
     Client,
     clean_baseline,
@@ -352,6 +356,7 @@ def setup(plan: dict, output: Path, password: str, *, execute: bool) -> dict:
               "task_id": plan["task_id"], "source_commit": plan["source_commit"], "stage": "admission"}
     mutation_started = False
     task_terminal = True
+    ca_evidence = output / "bootstrap-address-ca.json"
     try:
         topology = inspect_trusted_host(plan)
         with watched_topology(plan, topology) as monitor, PinnedPeerTransport(
@@ -461,6 +466,13 @@ def setup(plan: dict, output: Path, password: str, *, execute: bool) -> dict:
                 if any(observed_fields[key] != changed[key] for key in ("ipv4_method", "ip_cidr", "gateway", "ipv6_enabled")):
                     raise Refusal("bootstrap_static_readback_mismatch")
                 target.json("/openapi.json")
+                if plan.get("scenario") in DHCP_CONFLICT_SCENARIOS:
+                    from certificate_ca_rotation import settle_address_ca
+
+                    settle_address_ca(target, plan.get("username", "admin"), password, ca_evidence)
+                    final_row, _ = target.interface("eth0")
+                    if saved_fields(final_row) != observed_fields or dns_baseline(target) != result["original_dns"]:
+                        raise Refusal("bootstrap_address_ca_readback_mismatch")
                 clean_baseline(target)
                 with PinnedApplianceSession(peer, baseline, plan["appliance_user"], password, plan["appliance_ssh_host_key"]) as appliance:
                     if guest_identity(appliance, plan, password) != facts:
@@ -484,8 +496,10 @@ def setup(plan: dict, output: Path, password: str, *, execute: bool) -> dict:
         mutation_started = False
         return result
     except Exception:
-        result.update(success=False, stage=result["stage"], recovery=("preserve_unknown_apply_do_not_resubmit" if not task_terminal
-                      else "preserve_original_state_and_reconcile") if mutation_started else "no_desired_mutation_started")
+        ca_unknown = ca_evidence.exists() and not ca_evidence.with_suffix(".terminal.json").exists()
+        result.update(success=False, stage=result["stage"], recovery=("preserve_unknown_apply_do_not_resubmit"
+                      if not task_terminal or ca_unknown else "preserve_original_state_and_reconcile")
+                      if mutation_started else "no_desired_mutation_started")
         raise
     finally:
         publish(output / ("bootstrap-result.json" if execute else "inspection-result.json"), result)

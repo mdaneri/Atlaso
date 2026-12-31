@@ -650,6 +650,9 @@ The current profile admits Photon `systemd-257.13-6.3.ph5` (SHA-256
 payload changes from `257.13-6.2.ph5`, with matching file paths, packaged ownership and modes, scriptlets,
 ordinary and file triggers, and journal policy bytes. The native policy checksum remains
 `68e4c097e33b30c731a359cb3af86693e5f854c53d3d6bb5ec9eb7d17f04e585`.
+This release includes the [Photon DHCPv4 backport](https://github.com/vmware/photon/commit/70572dce0839c8292f96a662ef17b7f6a3826b89).
+Native tests on this build have yet to demonstrate DHCPDECLINE and a replacement lease.
+Track packet captures and rollback verification in [Atlaso #840](https://github.com/mdaneri/Atlaso/issues/840).
 The [upstream change in `257.13-6.ph5`](https://github.com/vmware/photon/commit/682001eb08d91802bfdda61fcef5b7cc0a89576b)
 introduced transaction file triggers for native service reload/restart and system metadata maintenance. Inspect them
 with `rpm -qp --filetriggers` during review because `rpm --scripts` omits them.

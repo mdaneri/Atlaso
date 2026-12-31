@@ -686,3 +686,31 @@ def test_dhcp_bootstrap_publishes_observation_without_applying(
     assert observation["phase"] == "iso-dhcp-baseline-observed"
     assert observation["apply_state"] == "clean-applied-baseline"
     assert observation["mutation_state"] == "none"
+
+
+@pytest.mark.parametrize("pid_after", ["742", "743"])
+def test_dhcp_package_verification_reads_rpm_and_the_same_running_binary(monkeypatch, pid_after):
+    """Permit native readbacks without a privileged shell and reject a restarted daemon.
+
+    Args:
+        monkeypatch: Substitute public SSH and sudo observations.
+        pid_after: Process ID reported after the executable is measured.
+    """
+    import certificate_dhcp_conflict as conflict
+
+    pids = iter((b"742\n", pid_after.encode()))
+    session = SimpleNamespace(command=lambda _command: next(pids))
+    replies = {
+        "rpm -q --qf '%{VERSION}-%{RELEASE}\\n' systemd": (conflict.SYSTEMD_BUILD + "\n").encode(),
+        "sha256sum /proc/742/exe": (conflict.NETWORKD_SHA256 + "  /proc/742/exe\n").encode(),
+    }
+    monkeypatch.setattr(conflict, "sudo_read", lambda _session, command, _password: replies.pop(command))
+
+    if pid_after == "742":
+        assert conflict.require_photon_build(session, "synthetic-password") == {
+            "systemd": conflict.SYSTEMD_BUILD, "running_networkd_sha256": conflict.NETWORKD_SHA256,
+        }
+    else:
+        with pytest.raises(conflict.Refusal, match="dhcp_conflict_requires_fixed_running_networkd"):
+            conflict.require_photon_build(session, "synthetic-password")
+    assert replies == {}

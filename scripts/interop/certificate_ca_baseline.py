@@ -5,6 +5,8 @@ from __future__ import annotations
 import ipaddress
 from typing import Any
 
+DHCP_CONFLICT_SCENARIOS = frozenset({"dhcp-conflict-replacement", "dhcp-conflict-exhausted"})
+
 
 def baseline_mode(plan: dict[str, Any]) -> str:
     """Validate the explicit ordinary CA baseline mode.

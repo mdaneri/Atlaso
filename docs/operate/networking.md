@@ -556,7 +556,7 @@ reconfigure existing host interfaces.
 
 On Ethernet and tagged VLAN links, static IPv4 uses systemd-networkd ARP address conflict detection
 before activation. Management DHCPv4 sets networkd's `SendDecline=yes` to request decline and retry
-of a rejected offered address. Photon systemd 257.13 native testing confirmed conflict rejection
+of a rejected offered address. Native testing with Photon systemd `257.13-5.ph5` confirmed conflict rejection
 and rollback, but did not observe DHCPDECLINE or a replacement lease. This known limitation is
 tracked in [#840](https://github.com/mdaneri/Atlaso/issues/840); do not rely on automatic lease
 replacement on that build. Atlaso retains `SendRelease=no` during reconfiguration.
