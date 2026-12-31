@@ -32,9 +32,12 @@ support for other interface roles or address families.
 | Original OVA, ordinary CA rotation and static handoff | Existing trusted-host procedure | Outside this path |
 | Dedicated IPv4 management DHCP conflict and certificate handoff | Original VMX and LAN admission | Fresh ISO appliance and Linux peer on one isolated standard switch |
 
-Use the VMware vSphere plugin for every provider operation. Version 0.3.0 introduces standard network evidence,
-installer media handling, pre-Tools navigation and expiring guest aliases. It refuses two aliases that share
-one Environment variable. If the approved plan requires that configuration, stop until the plugin supports it.
+Use the VMware vSphere plugin for every provider operation. Version 0.4.0 supports two distinct VM aliases
+backed by one approved concealed variable when both bindings explicitly set `allow_shared_source` to true.
+Keep each binding scoped to its own VM ID, instance UUID, BIOS UUID and expiry on the same vCenter.
+On Windows, require the bounded 1Password SDK consumer described in the
+[credential policy](../contribute/credential-policy.md). The CLI-only provider in 0.4.0 cannot satisfy this
+requirement. Stop before provisioning until an SDK-backed provider is available and admitted.
 
 The trusted boundary includes the controller,
 vCenter and ESXi administrators, complete inventory visibility and an exclusive change window for the selected
