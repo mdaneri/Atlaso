@@ -79,7 +79,7 @@ VCF Operations 9.1.1 contract. Native appliance acceptance is pending. This work
 own **Auto Renewal** status. Other certificate roles, VCF Operations 9.1.0, linked vCenters, vCenter HA, unsupported
 topology, root rotation, and STS identities are outside this first supported target.
 
-The source contract is the repository's locked `vcf-sdk==9.1.1.0`, specifically its Operations fleet certificate,
+The source contract is the repository's locked `vcf-sdk==9.1.2.0`, specifically its Operations fleet certificate,
 CSR, workflow and version models. The client validates the numeric version and required response capabilities;
 missing or ambiguous target and request identities stop the operation. Broadcom's
 [external-chain replacement API](https://developer.broadcom.com/xapis/vcf-operations-api/latest/suite-api/api/fleet-management/certificate-management/certificates/certificateId/put/)

@@ -4,7 +4,7 @@
 #
 #    pip-compile --allow-unsafe --generate-hashes --index-url=https://pypi.org/simple --no-emit-index-url --output-file=requirements-appliance.lock --strip-extras --uploaded-prior-to=P7D pyproject.toml requirements-appliance-bootstrap.in
 #
-# atlaso-declarations-sha256: b768ad4b108409db3464b47c7343fd6c44678a0886a89ea53790e0b89000672d
+# atlaso-declarations-sha256: 464eea0bc58b450cd12189adc060161c49fb2be526f94c5994a127942d81e57b
 annotated-doc==0.0.4 \
     --hash=sha256:571ac1dc6991c450b25a9c2d84a3705e2ae7a53467b5d111c24fa8baabbed320 \
     --hash=sha256:fbcda96e87e9c92ad167c2e53839e57503ecfda18804ea28102353485033faa4
@@ -53,9 +53,9 @@ argon2-cffi-bindings==25.1.0 \
     --hash=sha256:da0c79c23a63723aa5d782250fbf51b768abca630285262fb5144ba5ae01e520 \
     --hash=sha256:e2fd3bfbff3c5d74fef31a722f729bf93500910db650c925c2d6ef879a7e51cb
     # via argon2-cffi
-authlib==1.9.11 \
-    --hash=sha256:be5949a75d1b6c561098f2d4c79bba58ccfd162efdf94848331378c75de99636 \
-    --hash=sha256:d1948a155562ffe4090ff68f3475d1708f141fc3774ae7d45ccfb3fdaa8fa5b0
+authlib==1.9.12 \
+    --hash=sha256:a280b16ca395aedf037c8e0137349f2302369a8f0b07b66cf184c9b10f7108e0 \
+    --hash=sha256:b963a6dec9d0412ec1566432083d2772c7b06e6fc617192043381a031386b44e
     # via atlaso (pyproject.toml)
 bcrypt==5.0.0 \
     --hash=sha256:046ad6db88edb3c5ece4369af997938fb1c19d6a699b9c1b27b0db432faae4c4 \
@@ -391,9 +391,9 @@ cryptography==49.0.0 \
     #   paramiko
     #   pyopenssl
     #   vmware-vapi-runtime
-fastapi==0.166.0 \
-    --hash=sha256:187beb3fa5a749e0644fe90fd4b4cd9f0569e67dc04901b04da9a941a19c2db7 \
-    --hash=sha256:1fe7c83e328de6931066ac4c46eb442a5591ea4aa7232373d61cc61e606b0011
+fastapi==0.168.4 \
+    --hash=sha256:20f79c987662b83fffef28c71b4893335f5019638e05ab99d9da7c836bed107a \
+    --hash=sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66
     # via atlaso (pyproject.toml)
 h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
@@ -591,9 +591,9 @@ paramiko==5.1.0 \
     --hash=sha256:239b5f9b2a53006cd54f83cf8495ee742083708ead947882c8dd2786de79f39b \
     --hash=sha256:d9fe6d67a9d0bbf3eb85b051d26ab850b678c02d060f32915b944e5ca6d0d9e1
     # via atlaso (pyproject.toml)
-pycdlib==1.22.0 \
-    --hash=sha256:00456c146e2834eac96ddf738b6b2cbe81564d9efe2022ae6a155fc6649870c6 \
-    --hash=sha256:bfa0b3631345a14b2741fe088398b6b8dc2838442ea607fd07d027dcc67b9e94
+pycdlib==1.23.0 \
+    --hash=sha256:b187faacc92b0f49af14c49a9bdd039f3195b9e79269850f0f990547e0a38c79 \
+    --hash=sha256:c45d8b18b49a9845e1548c697441632dbd87b29f20ecee819837577f11724a77
     # via atlaso (pyproject.toml)
 pycparser==3.0 \
     --hash=sha256:600f49d217304a5902ac3c37e1281c9fe94e4d0489de643a9504c5cdfdfc6b29 \
@@ -772,12 +772,12 @@ python-dotenv==1.2.2 \
     # via
     #   pydantic-settings
     #   uvicorn
-python-multipart==0.0.34 \
-    --hash=sha256:b998ae90ca6e1e363261ce2e0e230281b8af53867b757970abd69ee9edcd843a \
-    --hash=sha256:ebacd224bd686eee2f9aa1066a657affe07435a185834e05e5235e2e59173e91
+python-multipart==0.0.37 \
+    --hash=sha256:d5b93904aa435d764f9fe8136daf870671aeaba51655be8c1112131bfe8369cd \
+    --hash=sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808
     # via atlaso (pyproject.toml)
-pyvmomi==9.1.1.0 \
-    --hash=sha256:76af3cba85573769daf4e6760aace32e7af34e1bbf343895b8c4798b6bc0e2d2
+pyvmomi==9.1.2.0 \
+    --hash=sha256:530c872550c68776498b63c382214fc36d5cf4b8af4053ca96cf266feec415b0
     # via
     #   vcf-sdk
     #   vcf-vsphere-utils
@@ -960,42 +960,42 @@ urllib3==2.7.0 \
     --hash=sha256:231e0ec3b63ceb14667c67be60f2f2c40a518cb38b03af60abc813da26505f4c \
     --hash=sha256:9fb4c81ebbb1ce9531cce37674bbc6f1360472bc18ca9a553ede278ef7276897
     # via requests
-uvicorn==0.56.0 \
-    --hash=sha256:060a22a20146effda0dc29a84b500504a5645f357b796f2e53c075b39c3ca440 \
-    --hash=sha256:978b4f27e7959078085df9213cc290aa1e3eb03de47dbee9dc3522dbd861827d
+uvicorn==0.58.0 \
+    --hash=sha256:438461e63406d4d7688c70cfe5b83ac9bbb3dae0554e653fe4d154c64665603e \
+    --hash=sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f
     # via atlaso (pyproject.toml)
-vcf-fleet-lcm==9.1.1.0 \
-    --hash=sha256:eae8014a87b526db0ac89f1a3039014a182baea143443d805111d0394f37bf78
+vcf-fleet-lcm==9.1.2.0 \
+    --hash=sha256:d75054d973781826ed3d30500158efea85cbe63f638ff3eed1b2072b091e3d2d
     # via vcf-sdk
-vcf-installer==9.1.1.0 \
-    --hash=sha256:dfc1e376720867c1d537bfab407699aa334098a4f3b325cde1038a33afcd4c31
+vcf-installer==9.1.2.0 \
+    --hash=sha256:2659e4a51468d3328ee89d75bcad2f5e3f13587b6ed70a0acae834eb066a8911
     # via vcf-sdk
-vcf-log-mgmt==9.1.1.0 \
-    --hash=sha256:fd7eb5d713ff8d5e294d48d42a843fe4e37d05257a6d52fa2f8c92bed4dba083
+vcf-log-mgmt==9.1.2.0 \
+    --hash=sha256:3d4f39e0a325ab18beed520de2e805c1d24e3b83180c38f23ee63211f1cc2be2
     # via vcf-sdk
-vcf-nsx==9.1.1.0 \
-    --hash=sha256:6d491d7495856d1e202eb8626a279f3e1e9b2e24f7cad13e859050fbac500858
+vcf-nsx==9.1.2.0 \
+    --hash=sha256:28a937753674d71fea791fcb81c7103a12251b9051d2a1010fd41a0dc552763d
     # via vcf-sdk
-vcf-operations==9.1.1.0 \
-    --hash=sha256:a9953b9d189eab995efacf3ed5d9920f07cbe1222d186d4a500540f37729cbf5
+vcf-operations==9.1.2.0 \
+    --hash=sha256:90d64d6c7728b83afc6290f1246378bf955b62e1a5efd4fc5875e36460e2cc06
     # via vcf-sdk
-vcf-operations-networks==9.1.1.0 \
-    --hash=sha256:a9f3659fc0b20db7fec6f420fdb722122353dff4369667a8850f056e1b1e93d6
+vcf-operations-networks==9.1.2.0 \
+    --hash=sha256:97ae05b032dea692d5504f7e6628f83b00bc059b7b41e479716157202093b9bd
     # via vcf-sdk
-vcf-sddc-lcm==9.1.1.0 \
-    --hash=sha256:94edfedbce1f9e58101987ee2e97b14da63d7579a94a679177aa22064cd3c505
+vcf-sddc-lcm==9.1.2.0 \
+    --hash=sha256:c91c884fd07cbaecb8a88408f49511829a6bb78544820a4085a4f0afae1df6bf
     # via vcf-sdk
-vcf-sdk==9.1.1.0 \
-    --hash=sha256:75c44f3f8143dfd1f3db52bdba6fa102b2f8f2fbca30148becbb86803db6069c
+vcf-sdk==9.1.2.0 \
+    --hash=sha256:2cf7464659ea9bbd45a59c25c12619f9b31ee854b526e259950fbf0534455a04
     # via atlaso (pyproject.toml)
-vcf-vsphere-utils==9.1.1.0 \
-    --hash=sha256:34e31a248fb9008a362f75fbb1b9737a4d3ae807f5c8d8790cf9af950d2ca918
+vcf-vsphere-utils==9.1.2.0 \
+    --hash=sha256:78e30bb36a72736463d7fbee074e08756709e509a2faaa2241f9d51850e91074
     # via vcf-sdk
-vmware-sddc-manager==9.1.1.0 \
-    --hash=sha256:61f2d4c9af538cba60b342d424ce20ea092b2dea48c8d88a76294e58318c780d
+vmware-sddc-manager==9.1.2.0 \
+    --hash=sha256:34470ef1d8115e76a718646fcf77ae510002a3529c2b01e3e063ed3fb966d889
     # via vcf-sdk
-vmware-vapi-common-client==9.1.1.0 \
-    --hash=sha256:c310bcf05a98134b9349ab8d109ce7219957125adf40b5d92cc682435c12fe43
+vmware-vapi-common-client==9.1.2.0 \
+    --hash=sha256:487cd39ad0aa4f52ece21feea926b16743390317acd829a54d8c484e7314c8c3
     # via
     #   vcf-fleet-lcm
     #   vcf-installer
@@ -1008,8 +1008,8 @@ vmware-vapi-common-client==9.1.1.0 \
     #   vmware-sddc-manager
     #   vmware-vcenter
     #   vmware-vsan-data-protection
-vmware-vapi-runtime==9.1.1.0 \
-    --hash=sha256:bb7be228f517a64962d91bc5fe0023c172b38060a6ea69b78cd72aff81eb4c6a
+vmware-vapi-runtime==9.1.2.0 \
+    --hash=sha256:b1b8faa854d3805b68f65a3dd71e936c0f1e7d8bbb779ab9eb1546c24a413e18
     # via
     #   vcf-fleet-lcm
     #   vcf-installer
@@ -1023,11 +1023,11 @@ vmware-vapi-runtime==9.1.1.0 \
     #   vmware-vapi-common-client
     #   vmware-vcenter
     #   vmware-vsan-data-protection
-vmware-vcenter==9.1.1.0 \
-    --hash=sha256:69fcf617e46fc33c8229eb8e06d98baefa1c4d91e69963171a8b9accfa6fdaea
+vmware-vcenter==9.1.2.0 \
+    --hash=sha256:d201e55b79b9f75c1b12d389082bc04ba9bc4178b879791d3df2324060c11786
     # via vcf-sdk
-vmware-vsan-data-protection==9.1.1.0 \
-    --hash=sha256:0aca207a1619be4b16432279380ae64840c42d17a048b2972fb5bac08c979be9
+vmware-vsan-data-protection==9.1.2.0 \
+    --hash=sha256:a958aa96928bf528b5ec8b40536321773806006fc74913d5b66b4c7abfe87be3
     # via vcf-sdk
 watchfiles==1.2.0 \
     --hash=sha256:01859b11fd9fbca670f4d5da00fbac282cfea9bd67a2125d8b2833a3b5617ea9 \
@@ -1255,9 +1255,9 @@ wheel==0.48.0 \
     # via -r requirements-appliance-bootstrap.in
 
 # The following packages are considered to be unsafe in a requirements file:
-pip==26.3 \
-    --hash=sha256:6c36ae7da8695be67e3cd9f7d87919667ced53f57ce2ede75d89b5912ed2bc4c \
-    --hash=sha256:f3b60b20ffaadd4415ed7957212a38ac63fa4c5fa375bd0f4a797777940fad13
+pip==26.3.1 \
+    --hash=sha256:5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb \
+    --hash=sha256:ee241985dd691cdaad474d27452e5014a546fb24b174c8b6419f8b77792c6a79
     # via -r requirements-appliance-bootstrap.in
 setuptools==84.2.1 \
     --hash=sha256:3ff8b3b5492a0aa66960f4419365a86b84e013070d4313e4d4a6894f5d64d6bc \
