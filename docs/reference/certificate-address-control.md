@@ -32,9 +32,10 @@ support for other interface roles or address families.
 | Original OVA, ordinary CA rotation and static handoff | Existing trusted-host procedure | Outside this path |
 | Dedicated IPv4 management DHCP conflict and certificate handoff | Original VMX and LAN admission | Fresh ISO appliance and Linux peer on one isolated standard switch |
 
-Native execution is pending the vSphere plugin's isolation inventory, verified ISO handling, guest credential
-references and installer control. Do not run this adapter directly or substitute another provider while plugin
-integration is pending. The following procedure describes the intended maintainer-controlled path.
+Use the VMware vSphere plugin for every provider operation. Version 0.3.0 introduces standard network evidence,
+installer media handling, pre-Tools navigation and expiring guest aliases. It refuses two aliases that share
+one Environment variable. If the approved plan requires that configuration, stop until the plugin supports it.
+
 The trusted boundary includes the controller,
 vCenter and ESXi administrators, complete inventory visibility and an exclusive change window for the selected
 objects. Prevent other writers, migration, automated reconfiguration and attachment for the duration. Coordinate
@@ -82,21 +83,29 @@ map of their lowercase SHA-256 pins. The trusted controller supplies the current
   `instance_uuid`, `change_version` (VM configuration after setup), Linux `boot_id` and `ssh_public_file_sha256`
   for the exact public Ed25519 host key file including its newline.
 
+Use the installed plugin's packaged `guarded_guest` client with the approved profile and certificate pin.
+Use `connection_status` and `inventory` first. Confirm the expected vCenter and exact placement.
+Pass two distinct, operator-provisioned, VM-bound `op:` aliases. Never pass passwords or inject the Environment.
+For example, inside the async controller, list a reviewed directory on the peer:
+
 ```python
+from guarded_guest import connect
 from scripts.interop.vsphere_admission import guarded_step
 
-guarded_step(receipts=original_bytes, pins=creation_pins, scope=current_scope,
-             ca=approved_ca_path, credentials=controller_credentials,
-             step=one_authorized_operation, record=append_observation)
+async with connect() as client:
+    result = await guarded_step(
+        client=client, receipts=original_bytes, pins=creation_pins, scope=current_scope,
+        references=approved_aliases, role="peer", tool="guest_file_list",
+        arguments={"path": reviewed_directory}, record=append_observation,
+    )
 ```
 
-The credential map supplies vCenter `user` and `password` and per-VM pyVmomi guest authentication objects under
-`appliance` and `peer`. The writer takes phase and public observation, durably associates them with that operation
-and the receipt pins, and raises on failure. The synchronous operation receives the two verified VM objects in
-appliance, peer order. Issue one bounded action immediately, without queueing or replay. Call the guard anew
-for each guest change, Save, Apply and restoration. It probes both guests through Tools and rechecks membership
-before dispatch and after return. On any failure stop, preserve evidence and reconcile read-only before a new
-admission. The guard itself never submits Apply, interprets packets or deletes infrastructure.
+The synchronous writer durably binds each observation to the operation and original pins and raises on failure.
+The guard checks the leaf and standard network evidence before and after each plugin Guest Operation, including
+authentication, guest identity probes and PID readback. VM and credential selectors come from admission.
+Use a new call for each reviewed action. Never log raw guest results. Recheck evidence and submit one bounded
+operation at a time, including Save, Apply and restoration. A failure requires read-only reconciliation before
+new admission. The guard never submits Apply by itself, interprets packets or deletes infrastructure.
 
 ### Record appliance acceptance separately
 

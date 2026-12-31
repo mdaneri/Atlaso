@@ -1,9 +1,9 @@
 """Exercise the trusted-controller boundary without contacting a hypervisor."""
 
+import asyncio
 import base64
 import hashlib
 import json
-import ssl
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock
@@ -91,63 +91,51 @@ def test_ambiguous_receipt():
         admission._receipt(raw, digest(raw))
 
 
-@pytest.mark.parametrize("failure", ["none", "guest", "topology", "late", "center", "step"])
-def test_one_step(monkeypatch, lab, failure):
+@pytest.mark.parametrize("fault", ["none", "guest", "topology", "late", "center", "step", "pin", "alias", "override"])
+def test_one_step(monkeypatch, lab, fault):
+    from test_vsphere_topology import inventory
+
     intent, _, _ = lab
     receipts, pins = encode(*lab)
-    manager = Mock()
-    manager.StartProgramInGuest.return_value = 23
-    manager.ListProcessesInGuest.return_value = [NS(pid=23, endTime=1, exitCode=int(failure == "guest"))]
-    content = NS(about=NS(instanceUuid="" if failure == "center" else intent["vcenter_uuid"],
-                          apiType="VirtualCenter", build="123"), sessionManager=NS(currentSession=object()),
-                 guestOperationsManager=NS(processManager=manager))
-    service = Mock()
-    service.RetrieveContent.return_value = content
-    connect, close = Mock(return_value=service), Mock()
-    pair = ("a", "b")
-    inspect = Mock(return_value=pair)
-    if failure == "topology":
-        inspect.side_effect = [pair, pair, pair, ValueError("drift")]
-    monkeypatch.setattr(admission, "SmartConnect", connect)
-    monkeypatch.setattr(admission, "Disconnect", close)
-    monkeypatch.setattr(admission, "inspect_pair", inspect)
-    monkeypatch.setattr(admission._PinnedTLS, "load_verify_locations", Mock())
+    plan = admission._plan(receipts, pins, intent["scope"])
     now = [0]
     monkeypatch.setattr(admission, "time", NS(monotonic=lambda: now[0]))
-    records = []
+    calls = []
+
+    async def call_tool(name, args):
+        calls.append(name)
+        if name == "certificate_inspect":
+            cert = dict(host=intent["server"], port=443, sha256="" if fault == "pin" else SHA)
+            return NS(isError=False, structuredContent=None, content=[NS(type="text", text=json.dumps(cert))])
+        if name == "standard_network_evidence":
+            data = inventory(plan)
+            if fault == "center":
+                data["vcenter_uuid"] = "changed"
+            if fault == "topology" and calls.count(name) == 14:
+                data["switch"]["uplinks"].append("external")
+        else:
+            assert calls[-2] == "standard_network_evidence"
+            assert args["credential_ref"].startswith("op:")
+            data = dict(vm_id=args["vm_id"], ready=True, authenticated=True, pid=12,
+                        processes=[dict(pid=12, ended_at="now", exit_code=int(fault == "guest"))])
+        return NS(isError=fault == "step" and name == "guest_file_list", structuredContent=data)
 
     def record(phase, evidence):
-        records.append(phase)
-        if failure == "late":
-            now[0] += 61
+        if phase == "before" and fault == "late":
+            now[0] += 121
 
-    step = Mock(side_effect=ValueError() if failure == "step" else None)
-    args = dict(receipts=receipts, pins=pins, scope=intent["scope"], ca=Path("test"),
-                credentials=dict(user="", password="", peer=None, appliance=None), step=step, record=record)
-    if failure == "none":
-        admission.guarded_step(**args)
+    args = dict(client=NS(call_tool=call_tool), receipts=receipts, pins=pins, scope=intent["scope"],
+                references=dict(peer="op:peer", appliance="raw" if fault == "alias" else "op:appliance"),
+                role="peer", tool="guest_file_list", arguments={"vm_id": "other"} if fault == "override" else {},
+                record=record)
+    if fault == "none":
+        asyncio.run(admission.guarded_step(**args))
     else:
         with pytest.raises(ValueError):
-            admission.guarded_step(**args)
-    if failure in {"none", "step"}:
-        step.assert_called_once_with(*pair)
-        assert records == ["before", "after"]
-        assert manager.StartProgramInGuest.call_count == 4
-        assert "ATLASO-INSPECTION" in manager.StartProgramInGuest.call_args_list[0].args[2].arguments
+            asyncio.run(admission.guarded_step(**args))
+    if fault in {"none", "step"}:
+        assert calls.count("guest_file_list") == 1
+        assert calls[-1] == "standard_network_evidence"
+        assert calls.count("guest_process_start") == 2
     else:
-        step.assert_not_called()
-    close.assert_called_once_with(service)
-
-
-def test_trusted_ca_does_not_bypass_leaf_pin(monkeypatch):
-    context = admission._PinnedTLS(ssl.PROTOCOL_TLS_CLIENT)
-    assert context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
-    sock = Mock()
-    sock.getpeercert.return_value = b"original"
-    monkeypatch.setattr(ssl.SSLContext, "wrap_socket", Mock(return_value=sock))
-    context.pin = digest(b"original")
-    assert context.wrap_socket() is sock
-    sock.getpeercert.return_value = b"changed"
-    with pytest.raises(ssl.SSLError):
-        context.wrap_socket()
-    sock.close.assert_called_once()
+        assert "guest_file_list" not in calls

@@ -1,122 +1,53 @@
-"""Verify a narrowly scoped vSphere private test-pair topology.
+"""Evaluate fresh standard_network_evidence from the VMware vSphere plugin."""
 
-This module checks live inventory facts only. Callers remain responsible for
-creation receipts, certificate trust, observation freshness, and rechecks at
-mutation boundaries.
-"""
-
-from __future__ import annotations
-
-from typing import Any
-
-from pyVmomi import vim
+from datetime import UTC, datetime
 
 
-def _managed_object(object_type: type[Any], object_id: str, stub: Any) -> Any:
-    if not isinstance(object_id, str) or not object_id:
-        raise ValueError("managed object ID is invalid")
-    return object_type(object_id, stub)
+def inspect_pair(row: dict, plan: dict) -> None:
+    """Refuse incomplete evidence or any path outside the authorized two-VM lab.
 
-
-def _verify_vm(vm: vim.VirtualMachine, expected: dict[str, Any], host_id: str, network_id: str) -> None:
-    config = vm.config
-    if (
-        vm._moId != expected["vm_id"]
-        or config.instanceUuid != expected["instance_uuid"]
-        or config.uuid != expected["bios_uuid"]
-        or config.changeVersion != expected["change_version"]
-    ):
-        raise ValueError("VM identity changed")
-    if vm.runtime.host._moId != host_id or vm.runtime.powerState != vim.VirtualMachinePowerState.poweredOn:
-        raise ValueError("VM host or power state changed")
-    if vm.guest.toolsRunningStatus != "guestToolsRunning":
-        raise ValueError("VMware Tools is not running")
-
-    nics = [device for device in config.hardware.device if isinstance(device, vim.vm.device.VirtualEthernetCard)]
-    if len(nics) != 1:
-        raise ValueError("VM must have exactly one virtual network adapter")
-    nic = nics[0]
-    if nic.macAddress.lower() != expected["mac"].lower():
-        raise ValueError("VM adapter identity changed")
-    if not isinstance(nic.backing, vim.vm.device.VirtualEthernetCard.NetworkBackingInfo):
-        raise ValueError("VM adapter uses an unsupported network backing")
-    if nic.backing.network._moId != network_id:
-        raise ValueError("VM adapter left the admitted network")
-    if not nic.connectable.connected or not nic.connectable.startConnected:
-        raise ValueError("VM network adapter is not connected")
-    forbidden = (
-        vim.vm.device.VirtualSriovEthernetCard,
-        vim.vm.device.VirtualPCIPassthrough,
-        vim.vm.device.VirtualUSB,
-        vim.vm.device.VirtualSerialPort,
-    )
-    if any(isinstance(device, forbidden) for device in config.hardware.device):
-        raise ValueError("VM has a passthrough network path")
-
-
-def inspect_pair(content: Any, plan: dict[str, Any]) -> tuple[vim.VirtualMachine, vim.VirtualMachine]:
-    """Verify exact VM identities and an isolated host-local standard port group.
-
-    ``plan`` binds ``host_id``, ``network_id``, ``switch_key``, ``portgroup_key``,
-    and ``appliance`` and ``peer`` dictionaries. Each VM dictionary binds
-    ``vm_id``, ``instance_uuid``, ``bios_uuid``, ``mac``, and ``change_version``.
-    The function uses the authenticated content stub to bind object IDs and
-    checks provider-reported host and network membership. It does not verify
-    creation receipts, image provenance, certificate trust, or observation
-    freshness. Callers must recheck before each mutation.
+    Args:
+        row: Unmodified result of the plugin's double inventory observation.
+        plan: Independently admitted creation and first-boot identities.
     """
-    try:
-        stub = content.rootFolder._stub
-        host = _managed_object(vim.HostSystem, plan["host_id"], stub)
-        network = _managed_object(vim.Network, plan["network_id"], stub)
-        if not isinstance(host, vim.HostSystem) or not isinstance(network, vim.Network):
-            raise ValueError("host or network has an unsupported managed object type")
-        if [item._moId for item in network.host] != [host._moId]:
-            raise ValueError("network host membership is not exactly the selected host")
-
-        host_network = host.config.network
-        switches = [item for item in host_network.vswitch if item.key == plan["switch_key"]]
-        groups = [item for item in host_network.portgroup if item.key == plan["portgroup_key"]]
-        if len(switches) != 1 or len(groups) != 1:
-            raise ValueError("standard switch or port group is ambiguous")
-        switch, group = switches[0], groups[0]
-        group_switch_key = str(group.vswitch)
-        switch_group_keys = [str(item) for item in switch.portgroup]
-        if group_switch_key != switch.key or switch_group_keys != [group.key]:
-            raise ValueError("port group and standard switch membership disagree")
-        if group.spec.vswitchName != switch.name or group.spec.vlanId != 0 or network.name != group.spec.name:
-            raise ValueError("network is not the admitted untagged standard port group")
-        if switch.pnic or switch.spec.bridge is not None:
-            raise ValueError("standard switch has an external uplink or bridge")
-        for host_nic in host_network.vnic:
-            if host_nic.portgroup == group.spec.name:
-                raise ValueError("host adapter is connected to the private port group")
-
-        expected = (plan["appliance"], plan["peer"])
-        expected_ids = {item["vm_id"] for item in expected}
-        host_vms = list(host.vm)
-        host_vm_ids = {item._moId for item in host_vms}
-        network_vm_ids = {item._moId for item in network.vm}
-        if not expected_ids <= host_vm_ids:
-            raise ValueError("one or more pair VMs are not registered on the selected host")
-        if network_vm_ids != expected_ids or len(network_vm_ids) != 2:
-            raise ValueError("private network membership is not exactly the appliance and peer")
-        host_network_vm_ids = set()
-        for vm in host_vms:
-            config = vm.config
-            for device in config.hardware.device:
-                if isinstance(device, vim.vm.device.VirtualEthernetCard) and isinstance(
-                    device.backing, vim.vm.device.VirtualEthernetCard.NetworkBackingInfo
-                ) and device.backing.network._moId == network._moId:
-                    host_network_vm_ids.add(vm._moId)
-        if host_network_vm_ids != expected_ids:
-            raise ValueError("host VM inventory disagrees with private network membership")
-
-        appliance, peer = (
-            _managed_object(vim.VirtualMachine, item["vm_id"], stub) for item in expected
-        )
-        _verify_vm(appliance, expected[0], plan["host_id"], plan["network_id"])
-        _verify_vm(peer, expected[1], plan["host_id"], plan["network_id"])
-        return appliance, peer
-    except (AttributeError, KeyError, TypeError, IndexError) as exc:
-        raise ValueError("vSphere topology evidence is incomplete") from exc
+    observed = datetime.fromisoformat(row["observed_at"])
+    if not 0 <= (datetime.now(UTC) - observed).total_seconds() <= 30:
+        raise ValueError("stale vSphere observation")
+    network, host = plan["network_id"], plan["host_id"]
+    switch = row["switch"]
+    if (row["vcenter_uuid"] != plan["intent"]["vcenter_uuid"] or not row["build"]
+            or row["host_id"] != host or row["network_id"] != network
+            or switch["key"] != plan["switch_key"] or switch["bridge"] is not None
+            or any(switch[k] != [] for k in ("uplinks", "physical_keys", "bridge_devices"))
+            or list(row["groups"]) != [network]):
+        raise ValueError("vSphere placement or switch changed")
+    group = row["groups"][network]
+    if (group["key"] != plan["portgroup_key"] or group["switch_key"] != switch["key"]
+            or group["host_ids"] != [host] or type(group["vlan"]) is not int or group["vlan"] != 0):
+        raise ValueError("private port group changed")
+    for kind in ("vmkernel", "service_console"):
+        for adapter in row[kind]:
+            if ("switch_uuid" not in adapter
+                    and (adapter["group_key"] == group["key"] or adapter["group"] == group["name"])):
+                raise ValueError("host adapter on private network")
+    expected = {plan[r]["vm_id"]: plan[r] for r in ("appliance", "peer")}
+    if (len(expected) != 2 or group["vm_ids"] != sorted(expected)
+            or [v["vm_id"] for v in group["vms"]] != sorted(expected)):
+        raise ValueError("private network membership changed")
+    for vm in group["vms"]:
+        original = expected[vm["vm_id"]]
+        if (any(vm[k] != original[k] for k in ("instance_uuid", "bios_uuid", "change_version"))
+                or vm["host_id"] != host or vm["power"] != "poweredOn"
+                or vm["tools"] != "guestToolsRunning" or vm["guest_operations_ready"] is not True):
+            raise ValueError("guest identity or readiness changed")
+        nic, = vm["nics"]
+        if (nic["mac"].lower() != original["mac"] or nic["network_id"] != network
+                or nic["group"] != group["name"] or nic["connected"] is not True
+                or nic["start_connected"] is not True
+                or nic["model"] not in {"VirtualVmxnet3", "VirtualE1000", "VirtualE1000e"}):
+            raise ValueError("guest network adapter changed")
+        for device in vm["other_devices"]:
+            if any(t in device["model"] for t in ("Passthrough", "SerialPort", "ParallelPort", "USBDevice")):
+                raise ValueError("additional guest device path")
+            if device["model"] == "VirtualUSB":
+                raise ValueError("USB passthrough")

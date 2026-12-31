@@ -2,21 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import re
-import shlex
-import ssl
 import subprocess
 import time
 from collections.abc import Callable
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
-
-from pyVim.connect import Disconnect, SmartConnect
-from pyVmomi import vim
 
 from scripts.installation.inspection import (
     guest_program,
@@ -50,19 +45,6 @@ def _receipt(raw: bytes, pin: str) -> dict:
     result = json.loads(raw, object_pairs_hook=_unique)
     _require(isinstance(result, dict))
     return result
-
-
-class _PinnedTLS(ssl.SSLContext):
-    """Verify the leaf on every connection, even when its CA is trusted."""
-
-    pin: str
-
-    def wrap_socket(self, *args, **kwargs):
-        sock = super().wrap_socket(*args, **kwargs)
-        if hashlib.sha256(sock.getpeercert(binary_form=True)).hexdigest() != self.pin:
-            sock.close()
-            raise ssl.SSLError("vCenter certificate changed")
-        return sock
 
 
 def _source(scope: dict) -> None:
@@ -167,70 +149,81 @@ def _probe(plan: dict, role: str) -> str:
     return " && ".join(checks)
 
 
-def _verify_guest(manager, vm, auth, script: str, deadline: float) -> None:
-    spec = vim.vm.guest.ProcessManager.ProgramSpec(
-        programPath="/bin/sh", arguments="-c " + shlex.quote(script))
-    pid = manager.StartProgramInGuest(vm, auth, spec)
-    _require(type(pid) is int and pid > 0)
-    while time.monotonic() < deadline:
-        rows = manager.ListProcessesInGuest(vm, auth, [pid])
-        _require(len(rows) == 1 and rows[0].pid == pid)
-        if rows[0].endTime is not None:
-            _require(rows[0].exitCode == 0)
-            return
-        time.sleep(0.25)
-    raise ValueError("guest observation expired")
+async def _call(client, name: str, arguments: dict) -> dict:
+    result = await client.call_tool(name, arguments)
+    _require(result.isError is False)
+    data = result.structuredContent
+    if data is None:
+        block, = result.content
+        _require(block.type == "text" and len(block.text) <= 65536)
+        data = json.loads(block.text, object_pairs_hook=_unique)
+    _require(isinstance(data, dict))
+    return data
 
 
-def _observe(service, plan: dict, credentials: dict) -> dict:
-    deadline = time.monotonic() + 60
-    content = service.RetrieveContent()
-    _require(content.about.instanceUuid == plan["intent"]["vcenter_uuid"])
-    _require(content.sessionManager.currentSession is not None)
-    _require(content.about.apiType == "VirtualCenter")
-    manager = content.guestOperationsManager.processManager
-    for index, role in enumerate(ROLES):
-        vm = inspect_pair(content, plan)[index]
-        _require(time.monotonic() < deadline)
-        _verify_guest(manager, vm, credentials[role], _probe(plan, role), deadline)
-    _source(plan["intent"]["scope"])
-    inspect_pair(content, plan)
-    _require(time.monotonic() < deadline)
-    return {"run_id": plan["intent"]["run_id"], "observed": datetime.now(UTC).isoformat(),
-            "build": content.about.build, "network_id": plan["network_id"],
-            "vm_ids": [plan[r]["vm_id"] for r in ROLES]}
+async def _inventory(client, plan: dict) -> dict:
+    intent = plan["intent"]
+    cert = await _call(client, "certificate_inspect", {})
+    _require(cert["host"] == intent["server"] and cert["port"] == 443
+             and cert["sha256"].replace(":", "").lower() == intent["tls_sha256"])
+    row = await _call(client, "standard_network_evidence",
+                      {key: plan[key] for key in ("host_id", "network_id")})
+    inspect_pair(row, plan)
+    return row
 
 
-def guarded_step(*, receipts: dict, pins: dict, scope: dict, ca: Path, credentials: dict,
-                 step: Callable, record: Callable) -> None:
-    """Run one authorized synchronous operation between live admission checks.
+async def guarded_step(*, client, receipts: dict, pins: dict, scope: dict, references: dict,
+                       role: str, tool: str, arguments: dict, record: Callable) -> dict:
+    """Dispatch one operation through the installed vSphere plugin with fresh evidence.
 
     Args:
-        receipts: Original immutable JSON bytes from the trusted creation journal.
+        client: Session yielded by the plugin's guarded_guest.connect().
+        receipts: Trusted journal bytes for intent, creation and boot.
         pins: Corresponding independent SHA-256 values retained at creation.
-        scope: Current operator-selected task, case and reviewed source.
-        ca: Approved vCenter CA bundle.
-        credentials: In-memory vCenter user/password and role GuestAuthentication objects.
-        step: Bounded controller operation accepting the two checked VM objects.
-        record: Durable synchronous public observation writer. Raise on failure.
+        scope: Independently selected task, case and reviewed source.
+        references: Expiring per-role 1Password aliases only.
+        role: Name of the one target guest.
+        tool: Authorized plugin Guest Operation.
+        arguments: Reviewed operation parameters without VM or credential selectors.
+        record: Synchronous durable public observation writer, raising on failure.
     """
+    _require(role in ROLES and set(references) == set(ROLES) and len(set(references.values())) == 2)
+    _require(all(re.fullmatch(r"op:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", a) for a in references.values()))
+    _require(tool in {"guest_process_start", "guest_process_list", "guest_file_upload",
+                      "guest_file_download", "guest_file_list"})
+    _require(not {"vm_id", "credential_ref"}.intersection(arguments))
     plan = _plan(receipts, pins, scope)
-    intent = plan["intent"]
-    context = _PinnedTLS(ssl.PROTOCOL_TLS_CLIENT)
-    context.load_verify_locations(cafile=str(ca))
-    context.pin = intent["tls_sha256"]
-    service = SmartConnect(host=intent["server"], user=credentials["user"], pwd=credentials["password"],
-                           sslContext=context, httpConnectionTimeout=10)
-    try:
-        deadline = time.monotonic() + 60
-        before = _observe(service, plan, credentials)
-        record("before", before)
-        _source(scope)
-        pair = inspect_pair(service.RetrieveContent(), plan)
+    baseline = await _inventory(client, plan)
+    deadline = time.monotonic() + 120
+
+    async def invoke(target: str, name: str, params: dict) -> dict:
+        before = await _inventory(client, plan)
+        _require(before == dict(baseline, observed_at=before["observed_at"]))
         _require(time.monotonic() < deadline)
         try:
-            step(*pair)
+            return await _call(client, name, dict(params, vm_id=plan[target]["vm_id"],
+                                                  credential_ref=references[target]))
         finally:
-            record("after", _observe(service, plan, credentials))
-    finally:
-        Disconnect(service)
+            after = await _inventory(client, plan)
+            _require(after == dict(baseline, observed_at=after["observed_at"]))
+            record(name, after)
+
+    for guest in ROLES:
+        status = await invoke(guest, "guest_status", {})
+        _require(status["vm_id"] == plan[guest]["vm_id"] and status["ready"] is True
+                 and status["authenticated"] is True)
+        started = await invoke(guest, "guest_process_start",
+                               {"program": "/bin/sh", "arguments": ["-c", _probe(plan, guest)]})
+        pid = started["pid"]
+        _require(started["vm_id"] == plan[guest]["vm_id"] and type(pid) is int and pid > 0)
+        while True:
+            result = await invoke(guest, "guest_process_list", {"pid": pid})
+            process, = result["processes"]
+            _require(process["pid"] == pid)
+            if process["ended_at"] is not None:
+                _require(type(process["exit_code"]) is int and process["exit_code"] == 0)
+                break
+            await asyncio.sleep(0.5)
+    _source(scope)
+    record("before", baseline)
+    return await invoke(role, tool, arguments)
