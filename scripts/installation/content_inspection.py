@@ -22,18 +22,18 @@ PHOTON_GRUB_EFI_SHA256 = "516e63a3c609abecf4a4bf3ef2661d4f1bed26729a612f73e0bfcb
 PHOTON_SHIM_SHA256 = "e41e6109d7be89ae83da63ef8021ef9a0e053ecd4fe1f47ae73dd79270d688c7"
 PHOTON_RPCBIND_SHA256 = "2c3d001aca71e6c6c81377a7bfc7ec9c3d26ee7a9891b4a706a8205657bc31ba"
 PHOTON_OPENLDAP_SHA256 = "11b4af044b7418ba9af5cf6762e2cbe5add5b3463774d20f6be89b8ff98c47dc"
-# Reviewed openssh-server-10.6p2-1.ph5 retains the native root:sys 0711 directory policy.
-PHOTON_OPENSSH_SHA256 = "5c29107c8f319168053189a81bcc51711e7a0371494f5575270226cba84c8474"
+# Reviewed openssh-server-10.6p2-2.ph5 retains the native root:sys 0711 directory policy.
+PHOTON_OPENSSH_SHA256 = "f992eeec878b1214c956ebe8310381a121c8e0ebfa5787aead31549181a3d5d7"
 PHOTON_AUDIT_SHA256 = "e55fac7b24b2f7546485f0b8b37fb7b105be764436dd4b139ccaa88e6c3e374f"
 # The original native pip RPM requires setuptools. Shared provisioning removes
 # setuptools after creating the protected application venv, so tdnf also erases
 # system pip. Admit that bootstrap-only transition only for these reviewed bytes.
 PHOTON_BOOTSTRAP_PIP_RPMS = {
-    "python3-pip": "55b1371bb5b17c0f5d590e5a3b21a00c755248f7f49a1792f212d5ea1987c9fa",
+    "python3-pip": "1f872a721938c522125b479529059ed2ed28e2ee0c7853896360489caacc6c52",
     "python3-setuptools": "b0adce2fba217f99ee6c97ac74d20f6f2e52029c323037e901c2aba5e3c0dab0",
 }
 PHOTON_MODULE_RPMS = {
-    "linux": "fc9dfd2ff3491633fa18813a1d235fa8027f037c159e849005e0b5e27152fb53",
+    "linux": "4e2c32e85e925d01a0275dcf8b6afd7a2dd0522584f5e688308775f9d95538d1",
     "kmod": "b7614a76f7a17b832e2158fe90413cf2af719b1d1e9d85bfae7195e4905a7850",
     "kmod-binary": "ee872a0ddff939b69e87beec32090dc98d1882e9028f4bd5729b9a2b858aaaeb",
 }
@@ -50,8 +50,8 @@ PHOTON_MODULE_RPMS = {
 # e41e6109d7be89ae83da63ef8021ef9a0e053ecd4fe1f47ae73dd79270d688c7.
 # The LDAP directories and unit are from openldap-servers-2.6.4-6.ph5,
 # SHA-256 11b4af044b7418ba9af5cf6762e2cbe5add5b3463774d20f6be89b8ff98c47dc.
-# The kernel boot configuration and module alias index are from linux-6.12.122-2.ph5, SHA-256
-# fc9dfd2ff3491633fa18813a1d235fa8027f037c159e849005e0b5e27152fb53.
+# The kernel boot configuration and module alias index are from linux-6.12.123-6.ph5, SHA-256
+# 4e2c32e85e925d01a0275dcf8b6afd7a2dd0522584f5e688308775f9d95538d1.
 RPM_DIAGNOSTIC_PATHS = (
     "/bin",
     "/boot",
@@ -176,8 +176,8 @@ RPM_DIAGNOSTIC_PATHS = (
     "/usr/lib/systemd/system/slapd.service",
     "/var/lib/openldap",
     "/var/run/openldap",
-    "/boot/linux-6.12.122-2.ph5.cfg",
-    "/lib/modules/6.12.122-2.ph5/modules.alias",
+    "/boot/linux-6.12.123-6.ph5.cfg",
+    "/lib/modules/6.12.123-6.ph5/modules.alias",
 )
 SOURCE_MEMBERS = (
     "source/image/common/scripts/provision-atlaso.sh",

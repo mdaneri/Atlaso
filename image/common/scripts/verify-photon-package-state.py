@@ -35,18 +35,18 @@ INSTALLATION_AUDIT_PATH = Path("/var/log/audit")
 INSTALLATION_AUDIT_TMPFILES_ROW = "d /var/log/audit 0700 root root - -"
 INSTALLATION_RPCBIND_SHA256 = "2c3d001aca71e6c6c81377a7bfc7ec9c3d26ee7a9891b4a706a8205657bc31ba"
 INSTALLATION_RPCBIND_PATH = Path("/var/lib/rpcbind")
-# Reviewed openssh-server-10.6p2-1.ph5 retains the native root:sys 0711 directory policy.
-INSTALLATION_OPENSSH_SHA256 = "5c29107c8f319168053189a81bcc51711e7a0371494f5575270226cba84c8474"
+# Reviewed openssh-server-10.6p2-2.ph5 retains the native root:sys 0711 directory policy.
+INSTALLATION_OPENSSH_SHA256 = "f992eeec878b1214c956ebe8310381a121c8e0ebfa5787aead31549181a3d5d7"
 INSTALLATION_OPENSSH_PATH = Path("/usr/share/empty.sshd")
 INSTALLATION_OPENLDAP_SHA256 = "11b4af044b7418ba9af5cf6762e2cbe5add5b3463774d20f6be89b8ff98c47dc"
 INSTALLATION_OPENLDAP_UNIT_PATH = Path("/usr/lib/systemd/system/slapd.service")
 INSTALLATION_OPENLDAP_UNIT_SHA256 = "203aafa5cb6c16defe0fae0100bc89b9cbf65d666e7d73a9b510f8fb8b94c8cf"
 INSTALLATION_SHIM_SHA256 = "e41e6109d7be89ae83da63ef8021ef9a0e053ecd4fe1f47ae73dd79270d688c7"
 INSTALLATION_GRUB_EFI_SHA256 = "516e63a3c609abecf4a4bf3ef2661d4f1bed26729a612f73e0bfcb530727e91f"
-INSTALLATION_LINUX_SHA256 = "fc9dfd2ff3491633fa18813a1d235fa8027f037c159e849005e0b5e27152fb53"
+INSTALLATION_LINUX_SHA256 = "4e2c32e85e925d01a0275dcf8b6afd7a2dd0522584f5e688308775f9d95538d1"
 INSTALLATION_KMOD_SHA256 = "b7614a76f7a17b832e2158fe90413cf2af719b1d1e9d85bfae7195e4905a7850"
 INSTALLATION_KMOD_BINARY_SHA256 = "ee872a0ddff939b69e87beec32090dc98d1882e9028f4bd5729b9a2b858aaaeb"
-INSTALLATION_MODULE_ROOT = Path("/usr/lib/modules/6.12.122-2.ph5")
+INSTALLATION_MODULE_ROOT = Path("/usr/lib/modules/6.12.123-6.ph5")
 INSTALLATION_MODULE_RUN_ROOT = Path("/run")
 INSTALLATION_KMOD_FILES = (
     ("/usr/bin/kmod", 171272, "954714d5862c7081a266babeac7d5dd859e7b0812224dad9a7b81957bf93c629"),
@@ -55,9 +55,9 @@ INSTALLATION_KMOD_FILES = (
 # Canonical original RPM header records across the complete admitted closure.
 # Directory sizes normalize to zero; filesystem allocation sizes are not inputs.
 INSTALLATION_MODULE_INPUT_COUNT = 1236
-INSTALLATION_MODULE_INPUT_BYTES = 38103368
-INSTALLATION_MODULE_INPUT_SHA256 = "0daec5a404124b91d0c5f4fa87a7274740118fa3d6cb7a9da3dfb76497b0d0d3"
-INSTALLATION_MODULE_NAMESPACE_SHA256 = "03dc49d46efc7c827570be92ade86315a8ea3a689a41d0329d5604e3364e953c"
+INSTALLATION_MODULE_INPUT_BYTES = 38167648
+INSTALLATION_MODULE_INPUT_SHA256 = "b0eaf94f7c8e0ea99591876f1e382fbbe972c92a9aafc9135eb3d49446fec313"
+INSTALLATION_MODULE_NAMESPACE_SHA256 = "c17babb61fe26fb5cfd71b73f07c6878770fae08d160c6726be2f1e8f74c777b"
 INSTALLATION_MODULE_GENERATED = frozenset({
     "modules.dep", "modules.dep.bin", "modules.alias", "modules.alias.bin",
     "modules.softdep", "modules.weakdep", "modules.symbols", "modules.symbols.bin",
@@ -68,7 +68,7 @@ _INSTALLATION_STABLE_FIELDS = (
     "st_size", "st_mtime_ns", "st_ctime_ns",
 )
 INSTALLATION_MODULE_GENERATED_PATHS = frozenset(
-    "/lib/modules/6.12.122-2.ph5/" + name for name in INSTALLATION_MODULE_GENERATED
+    "/lib/modules/6.12.123-6.ph5/" + name for name in INSTALLATION_MODULE_GENERATED
 )
 INSTALLATION_LAYOUT_HELPER_PATH = Path(__file__).resolve().parents[3] / "scripts/installation/layout.py"
 INSTALLATION_LAYOUT_HELPER_SHA256 = "1feb571697f3a1e592e3839bc303cd4c20cd8d40f7acd4e3d7df93449de99608"
